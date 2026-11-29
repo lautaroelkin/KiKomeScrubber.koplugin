@@ -2224,3 +2224,15 @@ msgstr "Novelas gráficas"
 
 msgid "Documents"
 msgstr "Documentos"
+
+msgid "Disable %s?"
+msgstr "¿Desactivar %s?"
+
+msgid "%s disabled."
+msgstr "%s desactivado."
+
+msgid "%s leaves Collections. To turn it back on:\n1. More > Settings\n2. Shelves > Collections\n3. Under Show in Collections, switch on %s"
+msgstr "%s sale de Colecciones. Para volver a activarlo:\n1. Más > Ajustes\n2. Estantes > Colecciones\n3. En Mostrar en Colecciones, activa %s"
+
+msgid "%s leaves Collections. To turn it back on:\n1. More > Settings\n2. Library options > Tabs > Collections\n3. Under Show in Collections, switch on %s"
+msgstr "%s sale de Colecciones. Para volver a activarlo:\n1. Más > Ajustes\n2. Opciones de la biblioteca > Pestañas > Colecciones\n3. En Mostrar en Colecciones, activa %s"
