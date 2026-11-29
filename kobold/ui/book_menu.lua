@@ -1,50 +1,73 @@
 -- kobold/ui/book_menu.lua — Kobold
--- The small menu for one book: Read now, View Details (Kobold's details
--- page) and, only in the Library tab, Edit book (the details page opened on
--- its Edit screen). Opened from a book's "..." in My Books and by holding a
--- book in the Library's Files tab or inside a collection. Holding a book in
--- Home or in the other Library tabs opens the details page directly.
--- A box with rounded corners next to what opened it: below it when there is
--- room, otherwise above it (or beside it, for a row's "...").
+-- The menu of Kobold, in the style of Google Play Books: a white sheet that
+-- rises from the bottom edge, with a small grey pill (the handle) on top, over
+-- a darkened screen. Everything that used to open as a small box opens here:
+--
+--   * a book (hold it in Files / a collection, or its "..." in My Books): a
+--     header with its cover, title and "Author · FORMAT" (tapping it reads the
+--     book; it takes the place of the old "Read now" row), then the rows;
+--   * a folder or a collection (hold it): a header with the folder / collection
+--     tile, its name and how many items / books it holds (tapping it opens it;
+--     it takes the place of the old bold row with the icon), then the rows;
+--   * the More buttons and the selection menus: only the rows, no header.
+--
+-- Each row is an svg icon and a text, exactly the entries (and icons) the
+-- callers always passed. The screen behind is darkened like the X-Ray cards do
+-- (an AlphaContainer with a black layer). Tapping outside the sheet, on its
+-- handle, swiping it down or the Back key closes it.
+--
+-- opts = { file, screen, on_change, koreader, on_remove, on_select,
+--          on_add_to_collection, items, header }
+--   items   a list of { text, icon, action = function, bold? } that replaces the
+--           book rows. A first item with `bold` is the title of a folder / a
+--           collection: it becomes the header (its text, icon and action).
+--   header  optional, how that header looks: { kind = "folder", path = dir } or
+--           { kind = "collection", file = <first book>, count = <n books> }.
+--           A folder's `file` (optional) is the cover to show instead of its tile.
+--   anchor / align / side are still accepted (the callers pass them) but a sheet
+--   has no anchor: it always sits at the bottom.
 
 local Blitbuffer      = require("ffi/blitbuffer")
+local CenterContainer = require("ui/widget/container/centercontainer")
 local Device          = require("device")
-local Font            = require("ui/font")
 local FrameContainer  = require("ui/widget/container/framecontainer")
-local HorizontalGroup = require("ui/widget/horizontalgroup")
-local HorizontalSpan  = require("ui/widget/horizontalspan")
 local Geom            = require("ui/geometry")
 local GestureRange    = require("ui/gesturerange")
 local InputContainer  = require("ui/widget/container/inputcontainer")
-local LeftContainer   = require("ui/widget/container/leftcontainer")
-local LineWidget      = require("ui/widget/linewidget")
-local OverlapGroup    = require("ui/widget/overlapgroup")
 local TextWidget      = require("ui/widget/textwidget")
 local UIManager       = require("ui/uimanager")
 local lfs             = require("libs/libkoreader-lfs")
-local VerticalGroup   = require("ui/widget/verticalgroup")
 local _               = require("kobold.i18n")
 local OptionSheet     = require("kobold.ui.option_sheet")
 local KoboldMeta      = require("kobold.meta")
 local KoboldWidgets   = require("kobold.ui.widgets")
 local Refresh         = require("kobold.ui.refresh")
+local Rounded         = require("kobold.ui.rounded")
 
 local Screen = Device.screen
+local BLACK, WHITE = Blitbuffer.COLOR_BLACK, Blitbuffer.COLOR_WHITE
+local C_HANDLE    = Blitbuffer.Color8(0x88)   -- the pill on top of the sheet
+local C_RULE      = Blitbuffer.Color8(0xBB)   -- thin rule under the header
+local C_SECONDARY = Blitbuffer.Color8(0x55)   -- subtitle of the header
+local C_TILE      = Blitbuffer.Color8(0xDD)   -- folder / collection tile
+
+-- How dark the screen behind the sheet gets (0 = not at all, 1 = black).
+local DIM_ALPHA = 0.4
+
+local function U(n) return Screen:scaleBySize(n) end
 
 local KoboldBookMenu = InputContainer:extend{
     modal = true,
     name = "kobold_book_menu",
     file = nil,
     screen = nil,   -- the Kobold screen it opened from
-    anchor = nil,   -- Geom of what it points at (a cover, a "..."), screen coordinates
-    align = "right", -- "right": box ends at the anchor's right edge; "left": starts at its left
-    side = false,    -- true: beside the anchor (to its left)
     on_change = nil, -- runs after the KOReader menu changed something
     koreader = false, -- true (Library tab): the Edit book row (opens the details page on Edit)
     on_remove = nil, -- inside a collection: adds "Remove from collection" and runs this when tapped
     on_select = nil, -- Files tab: adds "Select" and runs this when tapped
     on_add_to_collection = nil, -- Uncollected: adds "Add to collections" for this one book
     items = nil,     -- a list of { text, icon, action = function, bold? } that replaces the book rows
+    header = nil,    -- how the header of a folder / collection looks (see the top of this file)
 }
 
 -- The first icon of `names` (a name or a list of names) whose svg exists in
@@ -58,146 +81,340 @@ local function pickIcon(names)
     return names[#names]
 end
 
-local function secondaryFace(size)
-    local ok, face = pcall(function() return KoboldWidgets.secondaryFace(size) end)
-    if ok and face then return face end
-    return KoboldWidgets.face(size)
+-- Title, author and format of a book, for its header.
+local function bookText(file)
+    local title, author
+    local ok, BookInfo = pcall(require, "kobold.data.bookinfo")
+    if ok and BookInfo then
+        local ok_get, info = pcall(BookInfo.get, file)
+        if ok_get and type(info) == "table" then
+            if type(info.title) == "string" and info.title ~= "" then title = info.title end
+            if type(info.authors) == "string" and info.authors ~= "" then
+                local names = {}
+                for name in info.authors:gmatch("[^\n]+") do
+                    name = name:match("^%s*(.-)%s*$")
+                    if name ~= "" then names[#names + 1] = name end
+                end
+                if #names > 0 then author = table.concat(names, ", ") end
+            end
+        end
+    end
+    if not title then
+        title = (file:match("([^/]+)%.[^%.]+$") or file):gsub("[_]+", " "):gsub("%s+", " ")
+    end
+    local ext = (file:match("%.([^%./]+)$") or ""):upper()
+    return title, author, ext
+end
+
+-- How many things a folder holds (the .sdr folders of the books do not count).
+local function folderCount(path)
+    local count = 0
+    local ok, iter, state = pcall(lfs.dir, path)
+    if ok then
+        for name in iter, state do
+            if name:sub(1, 1) ~= "." and not name:match("%.sdr$") then count = count + 1 end
+        end
+    end
+    return count
+end
+
+local function itemsText(count)
+    return count == 1 and _("1 item") or string.format(_("%d items"), count)
+end
+
+local function booksText(n)
+    if n == 1 then return _("1 book") end
+    return n .. _(" books")
+end
+
+-- Fills a rectangle with its top corners of radius rt and its bottom corners
+-- of radius rb (0: square).
+local function fillRounded(bb, x, y, w, h, color, rt, rb)
+    local limit = math.floor(math.min(w, h) / 2)
+    rt = math.max(0, math.min(rt, limit))
+    rb = math.max(0, math.min(rb, limit))
+    if h - rt - rb > 0 then bb:paintRect(x, y + rt, w, h - rt - rb, color) end
+    if rt > 0 then bb:paintRoundedRect(x, y, w, 2 * rt, color, rt) end
+    if rb > 0 then bb:paintRoundedRect(x, y + h - 2 * rb, w, 2 * rb, color, rb) end
+end
+
+-- The rows (and the header) of this menu: { header, rows }. `header` is nil
+-- for a plain menu; a row is { text, icon, action }.
+function KoboldBookMenu:collect()
+    local header = nil
+    if self.header then
+        header = {}
+        for k, v in pairs(self.header) do header[k] = v end
+    end
+    local rows = {}
+    if self.items then
+        for i, item in ipairs(self.items) do rows[i] = item end
+        -- A bold first row is the name of a folder / a collection: it is the header now.
+        if rows[1] and rows[1].bold then
+            local first = table.remove(rows, 1)
+            header = header or { kind = "plain" }
+            header.kind = header.kind or "plain"
+            header.title = header.title or first.text
+            header.icon = header.icon or first.icon
+            header.action = header.action or first.action
+        end
+    else
+        -- A book: the header (cover, title, author) reads it, so no "Read now" row.
+        header = { kind = "book", file = self.file, action = "read" }
+        rows[#rows + 1] = { text = _("View Details"), action = "details", icon = "notepad-text" }
+        if self.on_select then
+            rows[#rows + 1] = { text = _("Select"), action = "select", icon = { "crop", "square-dot" } }
+        end
+        if self.on_add_to_collection then
+            rows[#rows + 1] = { text = _("Add to collections"), action = "add_collection", icon = { "square-plus", "plus" } }
+        end
+        if self.koreader then
+            rows[#rows + 1] = { text = _("Edit book"), action = "edit", icon = "pencil" }
+        end
+        if self.on_remove then
+            rows[#rows + 1] = { text = _("Remove from collection"), action = "remove", icon = "square-minus" }
+        end
+    end
+    return header, rows
+end
+
+-- The picture at the left of the header: a cover, or the tile of a folder / a
+-- collection (grey, with its icon, the corners following Rounded corners).
+function KoboldBookMenu:headerThumb(header, w, h)
+    local function tile(radius, icon)
+        return FrameContainer:new{
+            width = w, height = h,
+            bordersize = 0, margin = 0, padding = 0,
+            radius = radius,
+            background = C_TILE,
+            CenterContainer:new{ dimen = Geom:new{ w = w, h = h }, icon },
+        }
+    end
+    local icon_size = math.floor(math.min(w, h) * 0.45)
+    if header.kind == "book" then
+        return Rounded.cover(header.file, w, h)
+    elseif header.kind == "folder" then
+        -- Home shows a folder as a stack of covers: its first one
+        if header.file then return Rounded.cover(header.file, w, h) end
+        return tile(Rounded.enabled() and U(6) or 0,
+            KoboldWidgets.icon("folder", icon_size, { fallback = "appbar.filebrowser" }))
+    elseif header.kind == "collection" then
+        if header.file then return Rounded.cover(header.file, w, h) end
+        -- a collection with no books yet: the grey tile with its icon
+        return tile(Rounded.enabled() and U(10) or 0,
+            OptionSheet.iconWidget("book-marked", icon_size, BLACK))
+    end
+    return tile(Rounded.enabled() and U(10) or 0,
+        OptionSheet.iconWidget(pickIcon(header.icon or "book-marked"), icon_size, BLACK))
+end
+
+function KoboldBookMenu:release()
+    for _i, w in ipairs(self.widgets or {}) do
+        if w.free then pcall(w.free, w) end
+    end
+    self.widgets = {}
 end
 
 function KoboldBookMenu:build()
+    self:release()
+    self.widgets = {}
+    local function keep(w) self.widgets[#self.widgets + 1] = w; return w end
+
     local W, H = Screen:getWidth(), Screen:getHeight()
-    local pad, border = Screen:scaleBySize(4), Screen:scaleBySize(2)
-    local row_h = Screen:scaleBySize(42)
-    local text_pad = Screen:scaleBySize(14)
-    -- Each row: an svg icon, then the text (same measures as the Page Scrubber
-    -- settings rows). The icons are svg files in the plugin's icons folder.
-    local icon_size = Screen:scaleBySize(17)
-    local icon_pad  = Screen:scaleBySize(18)   -- before the icon
-    local icon_gap  = Screen:scaleBySize(8)    -- between icon and text
-    local line_h = Screen:scaleBySize(1)
-    local fw = math.floor(W * 0.45)
-    local inner = fw - 2 * (pad + border)
-    local margin = Screen:scaleBySize(12)
-    local gap = Screen:scaleBySize(6)        -- between the anchor and the box
-    local radius = Screen:scaleBySize(14)    -- rounded corners
+    local side = U(24)
+    local radius = U(24)                  -- top corners of the sheet
+    local handle_w, handle_h = U(40), U(5)
+    local icon_size, icon_gap = U(21), U(20)
+    local row_h = U(52)
+    local thumb_w, thumb_h = U(56), U(84)
+    local rule_h = math.max(1, U(1))
 
-    local items = self.items
-    if not items then
-        items = {
-            { text = _("Read now"), action = "read", icon = "book-open-text" },
-            { text = _("View Details"), action = "details", icon = "notepad-text" },
-        }
-        if self.on_select then
-            items[#items + 1] = { text = _("Select"), action = "select", icon = { "crop", "square-dot" } }
+    local header, rows = self:collect()
+    self.radius = radius
+
+    -- Header: picture, then the title and the subtitle, top aligned.
+    local hd
+    if header then
+        hd = { action = header.action }
+        local title, subtitle
+        if header.kind == "book" then
+            local t, author, ext = bookText(header.file)
+            title = t
+            subtitle = author and (author .. " · " .. ext) or ext
+        elseif header.kind == "folder" then
+            title = header.title
+            subtitle = header.path and itemsText(folderCount(header.path)) or nil
+        elseif header.kind == "collection" then
+            title = header.title
+            subtitle = header.count and booksText(header.count) or nil
+        else
+            title = header.title
         end
-        if self.on_add_to_collection then
-            items[#items + 1] = { text = _("Add to collections"), action = "add_collection", icon = { "square-plus", "plus" } }
+        hd.thumb = keep(self:headerThumb(header, thumb_w, thumb_h))
+        local ts = hd.thumb:getSize()
+        hd.thumb_w, hd.thumb_h = ts.w, ts.h
+        local navigates = header.kind == "folder" or header.kind == "collection"
+        if navigates then
+            hd.chevron = keep(OptionSheet.iconWidget("chevron-right", U(20), BLACK))
         end
-        if self.koreader then
-            items[#items + 1] = { text = _("Edit book"), action = "edit", icon = "pencil" }
-        end
-        if self.on_remove then
-            items[#items + 1] = { text = _("Remove from collection"), action = "remove", icon = "square-minus" }
-        end
-    end
-    local list = VerticalGroup:new{ align = "left" }
-    for i, item in ipairs(items) do
-        if i > 1 then
-            list[#list + 1] = LineWidget:new{
-                dimen = Geom:new{ w = inner, h = line_h }, background = Blitbuffer.COLOR_LIGHT_GRAY,
-            }
-        end
-        list[#list + 1] = KoboldWidgets.fixed(inner, row_h, LeftContainer:new{
-            dimen = Geom:new{ w = inner, h = row_h },
-            HorizontalGroup:new{
-                HorizontalSpan:new{ width = icon_pad },
-                OptionSheet.iconWidget(pickIcon(item.icon), icon_size, Blitbuffer.COLOR_BLACK),
-                HorizontalSpan:new{ width = icon_gap },
-                TextWidget:new{
-                    -- a `bold` row is a title (the name of a collection, a folder)
-                    text = item.text, face = KoboldWidgets.face(17),
-                    bold = item.bold or false,
-                    max_width = inner - icon_pad - icon_size - icon_gap - text_pad,
-                },
-            },
+        local text_x = side + hd.thumb_w + U(16)
+        local text_w = W - text_x - side - (navigates and (U(20) + U(12)) or 0)
+        hd.text_x = text_x
+        hd.title = keep(TextWidget:new{
+            text = title or "", face = KoboldWidgets.face(18), bold = true, max_width = text_w,
         })
-    end
-    local box = FrameContainer:new{
-        bordersize = border, padding = pad,
-        radius = radius,
-        background = Blitbuffer.COLOR_WHITE,
-        list,
-    }
-    local fh = box:getSize().h
-
-    local a = self.anchor
-    if self.side then
-        -- Beside the anchor, to its left, with the box centred on it (the
-        -- "..." sits at the box's middle), moved only as far as needed to
-        -- stay on screen.
-        local mid = a.y + math.floor(a.h / 2)
-        local fx = math.max(margin, a.x - gap - fw)
-        local fy = math.max(margin, math.min(H - margin - fh, mid - math.floor(fh / 2)))
-        self.frame_dimen = Geom:new{ x = fx, y = fy, w = fw, h = fh }
-        self:recordRows(fx, fy, border, pad, row_h, line_h, items)
-        return self:place(fx, fy, box)
+        if subtitle and subtitle ~= "" then
+            hd.subtitle = keep(TextWidget:new{
+                text = subtitle, face = KoboldWidgets.secondaryFace(14),
+                fgcolor = C_SECONDARY, max_width = text_w,
+            })
+        end
+        hd.h = math.max(thumb_h, hd.thumb_h)
     end
 
-    -- Below the anchor when it fits, else above it; never off screen.
-    local below = a.y + a.h + gap + fh + margin <= H
-    local fy = below and (a.y + a.h + gap) or (a.y - gap - fh)
-    local fx = self.align == "left" and a.x or (a.x + a.w - fw)
-    fx = math.max(margin, math.min(W - margin - fw, fx))
-    fy = math.max(margin, fy)
+    -- The rows: an icon and a text, as the old menu had.
+    local text_x = side + icon_size + icon_gap
+    local list = {}
+    for i, item in ipairs(rows) do
+        list[i] = {
+            action = item.action,
+            icon = keep(OptionSheet.iconWidget(pickIcon(item.icon), icon_size, BLACK)),
+            text = keep(TextWidget:new{
+                text = item.text, face = KoboldWidgets.face(18),
+                max_width = W - text_x - side,
+            }),
+        }
+    end
 
-    self.frame_dimen = Geom:new{ x = fx, y = fy, w = fw, h = fh }
-    self:recordRows(fx, fy, border, pad, row_h, line_h, items)
-    return self:place(fx, fy, box)
-end
+    -- Vertical layout, from the top of the sheet.
+    local y = U(10)
+    self.handle_y = y
+    y = y + handle_h + (hd and U(16) or U(6))
+    if hd then
+        hd.y = y
+        y = y + hd.h + U(16)
+        self.rule_y = y
+        y = y + rule_h + U(6)
+    end
+    local rows_y = y
+    local bottom_pad = U(18)
+    local sheet_h = rows_y + #list * row_h + bottom_pad
+    -- A long menu never covers more than 90% of the screen: rows get tighter.
+    local max_h = math.floor(H * 0.9)
+    if sheet_h > max_h and #list > 0 then
+        row_h = math.max(U(40), math.floor((max_h - rows_y - bottom_pad) / #list))
+        sheet_h = rows_y + #list * row_h + bottom_pad
+    end
 
--- The box at (fx, fy) on a full-screen layer.
-function KoboldBookMenu:place(fx, fy, box)
-    box.overlap_offset = { fx, fy }
-    return OverlapGroup:new{
-        dimen = Geom:new{ x = 0, y = 0, w = self.dimen.w, h = self.dimen.h },
-        box,
-    }
-end
-
--- Tap rectangle of each row, in screen coordinates.
-function KoboldBookMenu:recordRows(fx, fy, border, pad, row_h, line_h, items)
-    self.rows = {}
-    local y = fy + border + pad
-    for i, item in ipairs(items) do
-        self.rows[i] = { rect = Geom:new{ x = fx, y = y, w = self.frame_dimen.w, h = row_h }, action = item.action }
-        y = y + row_h + line_h
+    self.sheet_h = sheet_h
+    self.top = H - sheet_h
+    self.hd, self.list = hd, list
+    self.row_h, self.rows_y = row_h, rows_y
+    self.side, self.icon_size, self.text_x = side, icon_size, text_x
+    self.handle_w, self.handle_h, self.rule_h = handle_w, handle_h, rule_h
+    self.row_rects = {}
+    for i, r in ipairs(list) do
+        self.row_rects[i] = Geom:new{ x = 0, y = self.top + rows_y + (i - 1) * row_h, w = W, h = row_h }
+    end
+    if hd then
+        -- the whole header band is tappable
+        self.header_rect = Geom:new{ x = 0, y = self.top + hd.y - U(8), w = W, h = hd.h + U(16) }
+    else
+        self.header_rect = nil
     end
 end
 
 function KoboldBookMenu:init()
     local W, H = Screen:getWidth(), Screen:getHeight()
     self.dimen = Geom:new{ x = 0, y = 0, w = W, h = H }
-    self[1] = self:build()
+
+    -- The darkened screen behind the sheet (the same layer the X-Ray cards use).
+    local ok, AlphaContainer = pcall(require, "ui/widget/container/alphacontainer")
+    if ok and AlphaContainer then
+        local dim_child = {
+            getSize = function() return Geom:new{ w = W, h = H } end,
+            paintTo = function(_this, bb, x, y)
+                bb:paintRoundedRect(x, y, W, H, BLACK, 0)
+            end,
+        }
+        self.dim_bg = AlphaContainer:new{ alpha = DIM_ALPHA, dim_child }
+    end
+
+    self:build()
     if Device:hasKeys() then
         self.key_events = { Close = { { Device.input.group.Back } } }
     end
     if Device:isTouchDevice() then
         self.ges_events = {
-            TapMenu = { GestureRange:new{ ges = "tap", range = self.dimen } },
+            TapMenu   = { GestureRange:new{ ges = "tap",   range = self.dimen } },
+            SwipeMenu = { GestureRange:new{ ges = "swipe", range = self.dimen } },
         }
     end
 end
 
+function KoboldBookMenu:paintTo(bb, x, y)
+    if self.dim_bg then pcall(self.dim_bg.paintTo, self.dim_bg, bb, x, y) end
+    local W = self.dimen.w
+    local top = y + self.top
+    fillRounded(bb, x, top, W, self.sheet_h, WHITE, self.radius, 0)
+
+    -- the handle
+    bb:paintRoundedRect(x + math.floor((W - self.handle_w) / 2), top + self.handle_y,
+        self.handle_w, self.handle_h, C_HANDLE, math.floor(self.handle_h / 2))
+
+    local hd = self.hd
+    if hd then
+        local hy = top + hd.y
+        hd.thumb:paintTo(bb, x + self.side, hy)
+        hd.title:paintTo(bb, x + hd.text_x, hy + U(2))
+        if hd.subtitle then
+            hd.subtitle:paintTo(bb, x + hd.text_x, hy + U(2) + hd.title:getSize().h + U(4))
+        end
+        if hd.chevron then
+            local cs = hd.chevron:getSize()
+            hd.chevron:paintTo(bb, x + W - self.side - cs.w + U(4), hy + math.floor((hd.thumb_h - cs.h) / 2))
+        end
+        bb:paintRect(x + self.side, top + self.rule_y, W - 2 * self.side, self.rule_h, C_RULE)
+    end
+
+    for i, r in ipairs(self.list) do
+        local ry = top + self.rows_y + (i - 1) * self.row_h
+        local isz = r.icon:getSize()
+        r.icon:paintTo(bb, x + self.side + math.floor((self.icon_size - isz.w) / 2),
+            ry + math.floor((self.row_h - isz.h) / 2))
+        r.text:paintTo(bb, x + self.text_x, ry + math.floor((self.row_h - r.text:getSize().h) / 2))
+    end
+end
+
+local function inside(rect, pos)
+    return pos.x >= rect.x and pos.x < rect.x + rect.w and pos.y >= rect.y and pos.y < rect.y + rect.h
+end
+
 function KoboldBookMenu:onTapMenu(_, ges)
-    for _i, row in ipairs(self.rows) do
-        if ges.pos:intersectWith(row.rect) then
+    local pos = ges.pos
+    -- Outside the sheet or on its handle: just close.
+    if pos.y < self.top + U(22) then return self:onClose() end
+    if self.header_rect and self.hd and self.hd.action and inside(self.header_rect, pos) then
+        local action = self.hd.action
+        self:onClose()
+        UIManager:nextTick(function() self:run(action) end)
+        return true
+    end
+    for i, rect in ipairs(self.row_rects) do
+        if inside(rect, pos) then
+            local action = self.list[i].action
             self:onClose()
-            UIManager:nextTick(function() self:run(row.action) end)
+            UIManager:nextTick(function() self:run(action) end)
             return true
         end
     end
-    -- Outside the rows: just close.
-    return self:onClose()
+    -- On the sheet but on nothing: stay open.
+    return true
+end
+
+function KoboldBookMenu:onSwipeMenu(_, ges)
+    if ges.direction == "south" then return self:onClose() end
+    return true
 end
 
 function KoboldBookMenu:run(action)
@@ -226,23 +443,27 @@ function KoboldBookMenu:onClose()
 end
 
 function KoboldBookMenu:onShow()
-    UIManager:setDirty(self, "ui", self.frame_dimen)
+    -- The whole screen changes (it gets darker), so the whole screen is refreshed.
+    UIManager:setDirty(self, "ui", self.dimen)
     -- Once more when the panel is free, in case this first update is lost.
-    Refresh.settle(self, function() return self.frame_dimen end)
+    Refresh.settle(self, function() return self.dimen end)
     return true
 end
 
 function KoboldBookMenu:onCloseWidget()
-    UIManager:setDirty(nil, "ui", self.frame_dimen)
+    if self.dim_bg then pcall(self.dim_bg.onCloseWidget, self.dim_bg) end
+    self:release()
+    -- Everything below is drawn again, without the dark layer.
+    UIManager:setDirty(nil, "ui", self.dimen)
 end
 
--- Opens the menu. opts = { file, screen, anchor (Geom), align, side, on_change,
--- koreader, on_remove, on_select, items }. With `items` it is a plain menu of
--- the given rows (the Library's More and selection menus), not a book's. It is always Kobold's own menu; `koreader` (the Library tab sets
--- it) adds the row that opens KOReader's book menu.
+-- Opens the menu. See the top of this file for opts. With `items` it is a plain
+-- menu of the given rows (the Library's More and selection menus), not a
+-- book's. `koreader` (the Library tab sets it) adds the row that opens the
+-- details page on Edit.
 function KoboldBookMenu.show(opts)
     local menu = KoboldBookMenu:new(opts)
-    UIManager:show(menu, "ui", menu.frame_dimen)
+    UIManager:show(menu, "ui", menu.dimen)
 end
 
 return KoboldBookMenu

@@ -15,6 +15,7 @@
 -- Synopsis / Details switch changes.
 
 local Blitbuffer      = require("ffi/blitbuffer")
+local Dim             = require("kobold.ui.dim")
 local CenterContainer = require("ui/widget/container/centercontainer")
 local Device          = require("device")
 local FrameContainer  = require("ui/widget/container/framecontainer")
@@ -272,15 +273,21 @@ end
 -- The Details tab: a rounded grey card of "caption  value" rows with
 -- hairlines between them. Rows that do not fit in max_h are left out (the
 -- least important ones come last).
-local function detailsCard(rows, w, max_h, M)
+local function detailsCard(rows, w, max_h, M, two_cols)
     local card_pad = U(M.card_pad)
     local row_pad = U(M.row_pad)
-    local label_w = math.floor(w * 0.26)
-    local value_w = w - 2 * card_pad - label_w - U(10)
-    local list = VerticalGroup:new{ align = "left" }
-    local used = 2 * card_pad
-    local first = true
-    for _i, row in ipairs(rows) do
+    local line_h = U(1)
+    -- Two columns on a wide screen (landscape), where the rows would otherwise
+    -- leave the whole right half empty and the last ones out.
+    local ncols = (two_cols and #rows >= 2) and 2 or 1
+    local col_gap = U(28)
+    local col_w = math.floor((w - 2 * card_pad - (ncols - 1) * col_gap) / ncols)
+    local label_w = (ncols == 1) and math.floor(w * 0.26) or math.floor(col_w * 0.32)
+    local value_w = col_w - label_w - U(10)
+
+    -- every row, built at the width of a column
+    local built = {}
+    for i, row in ipairs(rows) do
         local value
         if row.chips then
             value = chipRows(row.chips, value_w, M)
@@ -291,31 +298,82 @@ local function detailsCard(rows, w, max_h, M)
             text = row.label, face = KoboldWidgets.secondaryFace(M.font - 1),
             fgcolor = KoboldWidgets.subtitleColor(), max_width = label_w,
         }
-        local row_h = math.max(value:getSize().h, label:getSize().h) + 2 * row_pad
-        local line_h = first and 0 or U(1)
-        if not first and used + line_h + row_h > max_h then
-            pcall(function() value:free() end)
-            break
-        end
-        if not first then
-            list[#list + 1] = LineWidget:new{
-                dimen = Geom:new{ w = w - 2 * card_pad, h = line_h }, background = LINE,
-            }
-        end
-        list[#list + 1] = VerticalSpan:new{ width = row_pad }
-        list[#list + 1] = HorizontalGroup:new{
-            align = "top",
-            LeftContainer:new{ dimen = Geom:new{ w = label_w, h = label:getSize().h }, label },
-            HorizontalSpan:new{ width = U(10) },
-            value,
-        }
-        list[#list + 1] = VerticalSpan:new{ width = row_pad }
-        used = used + line_h + row_h
-        first = false
+        built[i] = { value = value, label = label, h = math.max(value:getSize().h, label:getSize().h) + 2 * row_pad }
     end
+
+    -- Rows from `from` to `to` as one column: hairlines between them, and the
+    -- rows that do not fit in max_h are left out (the least important ones
+    -- come last). Returns the column and the height it takes.
+    local function column(from, to)
+        local list = VerticalGroup:new{ align = "left" }
+        local used = 2 * card_pad
+        local first = true
+        for i = from, to do
+            local b = built[i]
+            local gap_h = first and 0 or line_h
+            if not first and used + gap_h + b.h > max_h then
+                for j = i, to do
+                    pcall(function() built[j].value:free() end)
+                    pcall(function() built[j].label:free() end)
+                end
+                break
+            end
+            if not first then
+                list[#list + 1] = LineWidget:new{ dimen = Geom:new{ w = col_w, h = line_h }, background = LINE }
+            end
+            list[#list + 1] = VerticalSpan:new{ width = row_pad }
+            -- one line (a pill): the caption is centred on it; a value of several
+            -- lines (keywords that wrap): the caption stays with the first line
+            local one_line = b.value:getSize().h <= b.label:getSize().h * 2.2
+            list[#list + 1] = HorizontalGroup:new{
+                align = one_line and "center" or "top",
+                LeftContainer:new{ dimen = Geom:new{ w = label_w, h = b.label:getSize().h }, b.label },
+                HorizontalSpan:new{ width = U(10) },
+                b.value,
+            }
+            list[#list + 1] = VerticalSpan:new{ width = row_pad }
+            used = used + gap_h + b.h
+            first = false
+        end
+        return list, used - 2 * card_pad
+    end
+
+    local content
+    if ncols == 1 then
+        content = (column(1, #built))
+    else
+        -- the first rows on the left, the rest on the right, split where the
+        -- two columns come out the most even
+        local split, best = 1, math.huge
+        for s = 1, #built - 1 do
+            local left_h, right_h = (s - 1) * line_h, (#built - s - 1) * line_h
+            for i = 1, s do left_h = left_h + built[i].h end
+            for i = s + 1, #built do right_h = right_h + built[i].h end
+            local worst = math.max(left_h, right_h)
+            if worst < best then split, best = s, worst end
+        end
+        -- each column is exactly col_w wide, even when its rows are narrower
+        -- (a column with one short row would otherwise shrink to it)
+        local function fixed(widget)
+            return LeftContainer:new{ dimen = Geom:new{ w = col_w, h = widget:getSize().h }, widget }
+        end
+        local left = fixed((column(1, split)))
+        local right = fixed((column(split + 1, #built)))
+        content = HorizontalGroup:new{
+            align = "top",
+            left,
+            HorizontalSpan:new{ width = col_gap },   -- no divider: only the room between them
+            right,
+        }
+    end
+    -- the card is as wide as the sheet, whatever is inside
+    content = LeftContainer:new{
+        dimen = Geom:new{ w = w - 2 * card_pad, h = content:getSize().h },
+        content,
+    }
     return FrameContainer:new{
         bordersize = 0, padding = card_pad, radius = U(16), background = SOFT,
-        list,
+        content,
     }
 end
 
@@ -348,7 +406,7 @@ end
 
 -- Big numbers side by side with a caption under each, in one grey card.
 -- Both the value and the caption shrink together if any cell overflows its width.
-local function statsSummary(cells, w, M)
+local function statsSummary(cells, w, M, min_h)
     local card_pad, row_pad = U(M.card_pad), U(M.row_pad)
     local cell_w = math.floor((w - 2 * card_pad) / #cells)
     local avail_w = cell_w - U(8)
@@ -400,13 +458,22 @@ local function statsSummary(cells, w, M)
     for _i, m in ipairs(made) do
         row[#row + 1] = CenterContainer:new{ dimen = Geom:new{ w = cell_w, h = cell_h }, m }
     end
+    -- `min_h`: the card is at least that tall; the room goes above and below the numbers
+    local extra_top, extra_bottom = 0, 0
+    if min_h then
+        local natural = cell_h + 2 * card_pad + 2 * row_pad
+        if min_h > natural then
+            extra_top = math.floor((min_h - natural) / 2)
+            extra_bottom = (min_h - natural) - extra_top
+        end
+    end
     return FrameContainer:new{
         bordersize = 0, padding = card_pad, radius = U(16), background = SOFT,
         VerticalGroup:new{
             align = "left",
-            VerticalSpan:new{ width = row_pad },
+            VerticalSpan:new{ width = row_pad + extra_top },
             row,
-            VerticalSpan:new{ width = row_pad },
+            VerticalSpan:new{ width = row_pad + extra_bottom },
         },
     }
 end
@@ -686,6 +753,75 @@ local function statsInlineRow(items, w, max_h, M)
     }
 end
 
+-- The Statistics tab on a wide, short body (landscape): the big numbers (and
+-- First / Last read under them) on the left, the week on the right, side by
+-- side, so nothing has to be piled up. The week's bars get lower until it fits
+-- and then as high as there is room; the left column is as tall as the week.
+-- Returns the widget, the screen rects of the week's 7 columns and of the
+-- week card, or nil when it does not fit body_h either.
+local function statsWide(cells, dates, data, w, body_h, M, sel, x0, body_y)
+    local gap = U(M.gap)
+    local left_w = math.floor((w - gap) / 2)
+    local right_w = w - gap - left_w
+
+    local bar_h, min_bar = U(M.tile), U(26)
+    local footer = true
+    local chart, col_w, card_pad, footer_h = weekCard(data.week, right_w, bar_h, M, sel, footer)
+    while chart:getSize().h > body_h and (bar_h > min_bar or footer) do
+        pcall(function() chart:free() end)
+        if bar_h > min_bar then
+            bar_h = math.max(min_bar, bar_h - U(6))
+        else
+            footer = false
+        end
+        chart, col_w, card_pad, footer_h = weekCard(data.week, right_w, bar_h, M, sel, footer)
+    end
+    if chart:getSize().h > body_h then
+        pcall(function() chart:free() end)
+        return nil
+    end
+    local grow = math.min(body_h - chart:getSize().h, math.max(0, U(180) - bar_h))
+    if grow > 0 then
+        pcall(function() chart:free() end)
+        bar_h = bar_h + grow
+        chart, col_w, card_pad, footer_h = weekCard(data.week, right_w, bar_h, M, sel, footer)
+    end
+    local chart_h = chart:getSize().h
+
+    local summary = statsSummary(cells, left_w, M)
+    local summary_h = summary:getSize().h
+    local col_h = math.max(chart_h, summary_h)
+    if col_h > body_h then
+        pcall(function() summary:free() end)
+        pcall(function() chart:free() end)
+        return nil
+    end
+    local dates_card = (#dates > 0) and statsInlineRow(dates, left_w, math.huge, M) or nil
+    local left
+    if dates_card and summary_h + gap + dates_card:getSize().h <= col_h then
+        -- the numbers take the room that is left, so both columns end together
+        pcall(function() summary:free() end)
+        summary = statsSummary(cells, left_w, M, col_h - gap - dates_card:getSize().h)
+        left = VerticalGroup:new{ align = "left", summary, VerticalSpan:new{ width = gap }, dates_card }
+    else
+        if dates_card then pcall(function() dates_card:free() end) end
+        pcall(function() summary:free() end)
+        summary = statsSummary(cells, left_w, M, col_h)
+        left = VerticalGroup:new{ align = "left", summary }
+    end
+
+    local chart_x = x0 + left_w + gap
+    local cols = {}
+    for i = 1, #data.week do
+        cols[i] = Geom:new{ x = chart_x + card_pad + (i - 1) * col_w, y = body_y, w = col_w, h = chart_h - footer_h }
+    end
+    local chart_rect = Geom:new{ x = chart_x, y = body_y, w = right_w, h = chart_h }
+    local row = HorizontalGroup:new{ align = "top", left, HorizontalSpan:new{ width = gap }, chart }
+    return VerticalGroup:new{
+        align = "left", row, VerticalSpan:new{ width = math.max(0, body_h - row:getSize().h) },
+    }, cols, chart_rect
+end
+
 -- The body of the Statistics tab, always body_h tall (the sheet keeps its size),
 -- with no scrolling: when the screen is short the week's bars get lower first,
 -- then the rows of the grid at the bottom are left out one by one, and last the
@@ -738,6 +874,15 @@ local function statsBody(data, o, w, body_h, M, last_level, sel, x0, body_y)
     local dates = {}
     if data.first then dates[#dates + 1] = { caption = _("First read"), ts = data.first } end
     if data.last then dates[#dates + 1] = { caption = _("Last read"), ts = data.last } end
+    -- A wide, short body (landscape): side by side. If that does not fit
+    -- either, the piled-up layout below is tried, as on a small screen.
+    if w >= 2 * body_h then
+        local wide, wide_cols, wide_rect = statsWide(cells, dates, data, w, body_h, M, sel, x0, body_y)
+        if wide then
+            pcall(function() summary:free() end)
+            return wide, wide_cols, wide_rect
+        end
+    end
     local dates_card = (#dates > 0) and statsInlineRow(dates, w, math.huge, M) or nil
     local dates_h = dates_card and (gap + dates_card:getSize().h) or 0
 
@@ -884,7 +1029,11 @@ function KoboldBookDetails:buildDetails(level)
     -- (the same sums as body_h below).
     local seg_room = U(M.seg) + 2 * U(3)
     local fixed_h = top_h + 4 * gap + U(M.tile) + seg_room
-    local min_body_h = math.max(U(110), math.floor(inner_h * 0.2))
+    -- On a wide screen (landscape) the body gets more of the height: the cover
+    -- is the one that gives it up, so Statistics and the synopsis are not left
+    -- with a thin strip under a very big cover.
+    local landscape = Screen:getWidth() > Screen:getHeight()
+    local min_body_h = math.max(U(110), math.floor(inner_h * (landscape and 0.3 or 0.2)))
     local max_cover_h = inner_h - fixed_h - min_body_h
     if cover_h > max_cover_h then
         cover_h = math.max(U(120), max_cover_h)
@@ -1076,7 +1225,7 @@ function KoboldBookDetails:buildDetails(level)
     rows[#rows + 1] = { label = _("File name"), value = file:match("([^/]+)$") or file }
     local dir = file:match("^(.*)/[^/]+$")
     if dir then rows[#rows + 1] = { label = _("Path"), value = dir } end
-    local full_card = detailsCard(rows, inner_w, math.huge, M)
+    local full_card = detailsCard(rows, inner_w, math.huge, M, landscape)
     local full_h = full_card:getSize().h
     if full_h > body_h and level < #LEVELS then
         pcall(function() full_card:free() end)
@@ -1165,7 +1314,7 @@ function KoboldBookDetails:buildDetails(level)
     else
         -- the whole card when it fits (it does, unless even the tightest level
         -- is too tall: then the last rows are left out)
-        local card = full_h <= body_h and full_card or detailsCard(rows, inner_w, body_h, M)
+        local card = full_h <= body_h and full_card or detailsCard(rows, inner_w, body_h, M, landscape)
         -- Same height as the synopsis, so the sheet is the same size on both tabs.
         body = VerticalGroup:new{
             align = "left",
@@ -6139,6 +6288,8 @@ function KoboldBookDetails:openCollectionsPicker()
         Toast.error(_("KOReader's collections are not available."))
         return
     end
+    -- To be read is listed here too, even if nobody made it yet
+    pcall(function() require("kobold.data.chips").ensureTbrIfWanted() end)
     local file = self.file
     local default_name = RC.default_collection_name or "favorites"
     local function title(name)
@@ -6636,6 +6787,13 @@ function KoboldBookDetails:refresh(rect)
     UIManager:setDirty(self, function() return "ui", rect or self.panel_rect end)
 end
 
+-- However the page closes (its X, the Back key, opening the book), the
+-- darkened screen behind it goes too.
+function KoboldBookDetails:onCloseWidget()
+    Dim.close(self.dim_layer)
+    self.dim_layer = nil
+end
+
 function KoboldBookDetails:dismiss()
     -- With the keyboard up the page covers the whole width below the sheet's
     -- top: that is the area to clean, not only the sheet.
@@ -6716,6 +6874,8 @@ function KoboldBookDetails.show(file, screen, on_change, hide_koreader, start_vi
         opts.ann_page, opts.ann_idx = 1, 1
     end
     local w = KoboldBookDetails:new(opts)
+    -- The screen around the sheet is darkened (a layer of its own under it, see dim.lua).
+    w.dim_layer = Dim.show()
     UIManager:show(w, "ui", w.panel_rect)
     require("kobold.ui.refresh").settle(w, function() return w.panel_rect end)
 end

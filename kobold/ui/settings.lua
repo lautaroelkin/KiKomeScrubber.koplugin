@@ -10,7 +10,7 @@
 --
 -- Item format (the only one this file uses):
 --   { section = "General" }                        a small gray heading
---   { kind = "note", text = "..." }                a short gray explanation (2 lines at most), not tappable
+--   { kind = "note", text = "...", lines = 2 }     a short gray explanation (2 lines unless `lines` says more), not tappable
 --   {
 --     text     = "Battery",                       row label
 --     icon     = "grid.svg",                      string, or a list of names to try in order
@@ -18,7 +18,8 @@
 --     value    = "5",                             text on the right (optional)
 --     bold     = true,                            bold label (optional)
 --     disabled = true,                            gray, not tappable (optional)
---     desc     = "...",                           shown when the row is held (optional)
+--     desc     = "...",                           what the row does (kept for the code; nothing shows it:
+--                                                  what needs saying goes in a note row under it)
 --     -- submenu: target = page_id               tap pushes that page
 --     -- toggle:  setting = "transition",        tap flips the pref (true / nil);
 --     --          default = false                drawn with the same on / off glyph as scrubber_settings
@@ -48,7 +49,6 @@ local FrameContainer  = require("ui/widget/container/framecontainer")
 local Geom            = require("ui/geometry")
 local HorizontalGroup = require("ui/widget/horizontalgroup")
 local HorizontalSpan  = require("ui/widget/horizontalspan")
-local InfoMessage     = require("ui/widget/infomessage")
 local Toast           = require("kobold.ui.toast")
 local InputContainer  = require("ui/widget/container/inputcontainer")
 local LeftContainer   = require("ui/widget/container/leftcontainer")
@@ -381,7 +381,11 @@ function KoboldSettings:getPageDefinition(page_id)
                 {
                     text = _("Instant exit from books"), icon = "zap.svg", kind = "toggle",
                     setting = "hot_park", default = true,
-                    desc = _("Leaving a book shows KiKome at once; the book is really closed later, when you stop touching the device (or when KOReader's file browser is needed). Reopening the same book is instant too. Off: the book is closed first, as KOReader does."),
+                },
+                -- the one explanation worth keeping: it changes how books close
+                {
+                    kind = "note", lines = 5,
+                    text = _("Leaving a book shows KiKome at once; the book is really closed later, when you stop touching the device (or when KOReader's file browser is needed). Reopening the same book is instant too. Off: the book is closed first, as KOReader does."),
                 },
                 { section = _("Books") },
                 {
@@ -1163,12 +1167,15 @@ local function scale(px) return Screen:scaleBySize(px) end
 local function rowHeight() return scale(64) end
 local function sectionHeight() return scale(44) end
 
--- A note holds two lines of small text.
-local function noteHeight() return scale(64) end
+-- A note holds two lines of small text, or item.lines when it says so.
+local function noteHeight(item)
+    local lines = math.max(2, (item and item.lines) or 2)
+    return scale(64 + 28 * (lines - 2))
+end
 
 local function itemHeight(item)
     if item.section then return sectionHeight() end
-    if item.kind == "note" then return noteHeight() end
+    if item.kind == "note" then return noteHeight(item) end
     return rowHeight()
 end
 
@@ -1405,7 +1412,7 @@ end
 -- A short explanation under a section heading: gray, two lines at most (cut
 -- with "…" beyond that), no icon and nothing to tap.
 local function buildNote(item, w)
-    local h = noteHeight()
+    local h = noteHeight(item)
     return KoboldWidgets.fixed(w, h, LeftContainer:new{
         dimen = Geom:new{ w = w, h = h },
         TextBoxWidget:new{
@@ -1462,7 +1469,7 @@ function KoboldSettings:build()
             cy = cy + sectionHeight()
         elseif item.kind == "note" then
             list[#list + 1] = buildNote(item, list_w)
-            cy = cy + noteHeight()
+            cy = cy + noteHeight(item)
         else
             if item.kind == "chip" then
                 list[#list + 1] = buildChipRow(item, list_w)
@@ -1709,24 +1716,6 @@ function KoboldSettings:init()
                     return false
                 end
                 return true
-            end,
-        },
-        -- Hold a row for its description.
-        {
-            id = "KoboldSettingsHold",
-            ges = "hold",
-            screen_zone = { ratio_x = 0, ratio_y = 0, ratio_w = 1, ratio_h = 1 },
-            handler = function(ges)
-                local item = self:itemAt(ges.pos)
-                if item and item.desc then
-                    UIManager:show(InfoMessage:new{
-                        text = item.text .. "\n\n" .. item.desc,
-                        show_icon = false,
-                        width = math.floor(Screen:getWidth() * 0.75),
-                    })
-                    return true
-                end
-                return false
             end,
         },
     })

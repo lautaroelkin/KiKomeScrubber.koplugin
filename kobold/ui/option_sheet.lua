@@ -60,6 +60,7 @@ local Widget         = require("ui/widget/widget")
 local lfs            = require("libs/libkoreader-lfs")
 local KoboldWidgets  = require("kobold.ui.widgets")
 local Refresh        = require("kobold.ui.refresh")
+local Dim            = require("kobold.ui.dim")
 
 local Screen = Device.screen
 local BLACK, WHITE = Blitbuffer.COLOR_BLACK, Blitbuffer.COLOR_WHITE
@@ -420,6 +421,9 @@ function Sheet:onShow()
 end
 
 function Sheet:onCloseWidget()
+    -- the darkened screen behind the sheet goes with it
+    Dim.close(self.dim_layer)
+    self.dim_layer = nil
     self:release()
     UIManager:setDirty(nil, "ui", self:region())
     if self.on_close then
@@ -447,8 +451,10 @@ function OptionSheet.show(opts)
         anchor = opts.anchor, corner = opts.radius, bottom_corner = opts.bottom_radius,
         on_close = opts.on_close,
     }
-    -- Shown with its own area, not the whole screen (the sheet's window is
-    -- full-screen but only its panel is drawn).
+    -- The screen behind is darkened (a layer of its own under the sheet, see
+    -- dim.lua), then the sheet is shown with its own area, not the whole
+    -- screen (the sheet's window is full-screen but only its panel is drawn).
+    sheet.dim_layer = Dim.show()
     UIManager:show(sheet, "ui", sheet:region())
     return sheet
 end

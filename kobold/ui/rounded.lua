@@ -108,6 +108,21 @@ end
 -- The grey (0-255) of a pixel as getPixel gives it.
 local function gray(color) return color:getColor8().a end
 
+-- bb:getPixel / bb:setPixel do NOT check bounds: a pixel outside the buffer
+-- reads or writes whatever memory lies there. A cover that is painted partly
+-- outside its buffer (cut by a clip, scrolled off the page) must therefore
+-- skip those pixels, or it corrupts memory and crashes KOReader natively.
+local function inside(bb, px, py)
+    return px >= 0 and py >= 0 and px < bb:getWidth() and py < bb:getHeight()
+end
+local function getPx(bb, px, py)
+    if not inside(bb, px, py) then return nil end
+    return bb:getPixel(px, py)
+end
+local function setPx(bb, px, py, color)
+    if inside(bb, px, py) then bb:setPixel(px, py, color) end
+end
+
 -- All the pixel work below reads with bb:getPixel and writes with bb:setPixel
 -- on the same buffer, and takes the outline's and the bar's grey from pixels
 -- that were painted there. Whatever the screen does to colours (night mode
@@ -132,7 +147,8 @@ function M.snapCorners(bb, x, y, w, h, r)
                     local ci = flip_x and (r - 1 - i) or i
                     local cj = flip_y and (r - 1 - j) or j
                     if out[cj * r + ci + 1] < 1 then
-                        t[j * r + i + 1] = gray(bb:getPixel(px + i, py + j))
+                        local pc = getPx(bb, px + i, py + j)
+                        if pc then t[j * r + i + 1] = gray(pc) end
                     end
                 end
             end
@@ -162,18 +178,22 @@ local function finishCorners(bb, x, y, w, h, r, line, snap, fill)
         if r >= 4 then
             -- the grey that `fill` has when read back: the corner pixel is outside the arc
             bb:paintRect(x, y, 1, 1, fill)
-            fill_g = gray(bb:getPixel(x, y))
+            local fc = getPx(bb, x, y)
+            if fc then fill_g = gray(fc) end
         end
     end
     -- the outline's grey: a pixel of the cover's own frame, on the top side
     local line_g = gray(OUTLINE_COLOR)
     if t > 0 then
-        local okp, g = pcall(function() return gray(bb:getPixel(x + math.floor(w / 2), y)) end)
-        if okp then line_g = g end
+        local lc = getPx(bb, x + math.floor(w / 2), y)
+        if lc then line_g = gray(lc) end
     end
     -- One pixel (i, j) of the top-left corner, mirrored to a corner: bx, by is
     -- where it is on `bb`, `sn`, ki the saved corner and the index in it.
+    local buf_w, buf_h = bb:getWidth(), bb:getHeight()
     local function px(i, j, bx, by, sn, ki)
+        -- a corner that lies outside the buffer is not touched
+        if bx < 0 or by < 0 or bx >= buf_w or by >= buf_h then return end
         local k = j * r + i + 1
         local co = cov.out[k]
         local ci = (t > 0) and (cov.inn and cov.inn[k] or 0) or co
@@ -207,7 +227,7 @@ local function finishHard(bb, x, y, w, h, r, line, snap, fill)
         for i = 0, o - 1 do
             local function put(bx, by, sn, ki)
                 if sn and sn[ki] then
-                    bb:setPixel(bx, by, Blitbuffer.Color8(sn[ki]))
+                    setPx(bb, bx, by, Blitbuffer.Color8(sn[ki]))
                 else
                     bb:paintRect(bx, by, 1, 1, fill)
                 end
@@ -270,10 +290,8 @@ function M.fillBottomBar(bb, x, y, w, h, r, color)
     local cov = coverageTables(r, 0).out
     -- the bar's grey as getPixel gives it (night mode inverts it)
     local col_g = gray(color)
-    local okp, g = pcall(function()
-        return gray(bb:getPixel(x + math.floor(w / 2), (h - r > 0) and y or (y + h - 1)))
-    end)
-    if okp then col_g = g end
+    local bc = getPx(bb, x + math.floor(w / 2), (h - r > 0) and y or (y + h - 1))
+    if bc then col_g = gray(bc) end
     for j = 0, r - 1 do                  -- j = 0 is the bottom row
         for i = 0, r - 1 do              -- i = 0 is the left / right edge
             local c = cov[j * r + i + 1]
@@ -282,12 +300,14 @@ function M.fillBottomBar(bb, x, y, w, h, r, color)
                 local lx, rx = x + i, x + w - 1 - i
                 if c >= 1 then
                     local solid = Blitbuffer.Color8(col_g)
-                    bb:setPixel(lx, py, solid)
-                    bb:setPixel(rx, py, solid)
+                    setPx(bb, lx, py, solid)
+                    setPx(bb, rx, py, solid)
                 else
                     local function blend(bx)
-                        local v = c * col_g + (1 - c) * gray(bb:getPixel(bx, py))
-                        bb:setPixel(bx, py, Blitbuffer.Color8(math.floor(v + 0.5)))
+                        local cur = getPx(bb, bx, py)
+                        if not cur then return end
+                        local v = c * col_g + (1 - c) * gray(cur)
+                        setPx(bb, bx, py, Blitbuffer.Color8(math.floor(v + 0.5)))
                     end
                     blend(lx)
                     blend(rx)

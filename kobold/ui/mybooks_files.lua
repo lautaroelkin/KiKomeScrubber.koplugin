@@ -283,8 +283,9 @@ end
 
 -- Long-press on a folder: Kobold's own row of options (book_menu.lua): its
 -- name (a title that also opens it), Rename, Set as home and Delete Folder.
--- `anchor` and `align` say where the menu points, as for a book.
-function Methods:showFolderMenu(dir, anchor, align)
+-- `anchor` and `align` say where the menu points, as for a book. `files` (Home)
+-- are the folder's books: the first one's cover is the header's picture.
+function Methods:showFolderMenu(dir, anchor, align, files)
     local name = dir:match("[^/]+$") or dir
     local items = {
         { text = name, icon = "folder", bold = true,
@@ -299,6 +300,10 @@ function Methods:showFolderMenu(dir, anchor, align)
     require("kobold.ui.book_menu").show{
         items = items, screen = self, anchor = anchor,
         align = align ~= "side" and align or nil, side = align == "side",
+        -- the header of the sheet: the folder's tile (or, where the folder is a
+        -- stack of covers, as on Home, its first cover), its name and how many
+        -- items it holds
+        header = { kind = "folder", path = dir, file = files and files[1] },
     }
 end
 

@@ -64,6 +64,9 @@ local KoboldReader    = require("kobold.ui.reader")
 local KoboldTaps      = require("kobold.ui.taps")
 local KoboldWidgets   = require("kobold.ui.widgets")
 local Rounded         = require("kobold.ui.rounded")
+local MosaicCover     = require("kobold.ui.mosaic_cover")
+local FolderCard      = require("kobold.ui.folder_card")
+local KoboldMeta      = require("kobold.meta")
 local Toast           = require("kobold.ui.toast")
 
 local Screen = Device.screen
@@ -553,9 +556,30 @@ end
 -- cells (cover, name and count).
 function KoboldMyBooks:useGridSet()
     local L = self.L
-    local set = self:showsGroups() and L.grid_groups or L.grid_books
+    -- Collections are cards with their name and count on them (like a folder
+    -- of the Files tab), so they take the cover-only cells: with the room
+    -- for text under each, a card came out far taller than a book.
+    local cards = self.tab == "collections" and not self.group
+    local groups = self:showsGroups() and not cards
+    local set = groups and L.grid_groups or L.grid_books
     L.grid_cover_h, L.grid_cell_h = set.cover_h, set.cell_h
     L.grid_rows, L.grid_per_page = set.rows, set.per_page
+    if groups then
+        -- The cells were measured before the columns were made as wide as the
+        -- covers (see the end of the layout), so a group's cover could come
+        -- out much taller than a book's. Keep it the shape of a cover; the
+        -- height this saves lets more rows fit (unless Settings fixes them).
+        local cover_h = math.min(set.cover_h, math.floor(L.grid_cell_w * COVER_RATIO))
+        if cover_h < set.cover_h then
+            local extra = set.cell_h - set.cover_h
+            L.grid_cover_h, L.grid_cell_h = cover_h, cover_h + extra
+            if not self:gridRowsPref() then
+                local rows = math.max(set.rows,
+                    math.floor((L.grid_h + L.grid_gap_y) / (L.grid_cell_h + L.grid_gap_y)))
+                L.grid_rows, L.grid_per_page = rows, L.grid_cols * rows
+            end
+        end
+    end
 end
 
 -- True when grid view is chosen (on every tab, Files too). On Authors, Series
@@ -701,12 +725,24 @@ function KoboldMyBooks:refreshList()
 end
 
 -- Background extraction for covers on this page that the cover browser does
--- not have yet (book rows, and the first book of each series row).
+-- not have yet (book rows, and the first three books of each series / author /
+-- collection row, which the mosaic shows).
 function KoboldMyBooks:ensureCovers()
     local files = {}
     for _i, item in ipairs(self.page_items) do
-        local file = item.file or (item.books and item.books[1] and item.books[1].file)
-        if file then files[#files + 1] = file end
+        if item.books then
+            -- a group shows a mosaic of its first three books
+            for k = 1, 3 do
+                local file = item.books[k] and item.books[k].file
+                if file then files[#files + 1] = file end
+            end
+        elseif item.is_dir and item.path then
+            -- a folder card shows its first book's cover
+            local first = self:folderInfo(item.path).file
+            if first then files[#files + 1] = first end
+        elseif item.file then
+            files[#files + 1] = item.file
+        end
     end
     KoboldCovers.ensure(files)
 end
@@ -1360,46 +1396,56 @@ local function emptyCollectionTile(w, h, cell_h)
     })
 end
 
+-- The arrow at the end of an author / series / collection row: the long one when
+-- icons/arrow-right.svg is in the plugin, else the chevron.
+local group_arrow
+local function groupArrow()
+    if not group_arrow then
+        local path = KoboldMeta.icon("arrow-right.svg")
+        group_arrow = (path and lfs.attributes(path, "mode") == "file") and "arrow-right" or "chevron-right"
+    end
+    return group_arrow
+end
+
 -- One author / series / collection row, the same for all three, as on the
 -- e-reader's series list: the first book's cover (with a small stack of edges
--- above it when there is more than one book), the name, and the book count at
--- the bottom. A series row also shows its author under the name. Exactly as
+-- above it when there is more than one book), the name and, right under it,
+-- the book count (as in a folder's row). A series row also shows its author under the name. Exactly as
 -- tall as rowSize() says.
 function KoboldMyBooks:buildSeriesRow(group)
     local L = self.L
     local _n, _slot, row_h = self:rowSize()
     local first = group.books[1]
 
-    -- Cover, shortened to make room for the stack lines when there are any.
-    local line_h = Screen:scaleBySize(2)
-    local line_gap = Screen:scaleBySize(2)
-    local stacked = #group.books > 1
-    local stack_h = stacked and 2 * (line_h + line_gap) or 0
-    local cover_h = L.thumb_h - stack_h
-    local cover_w = math.floor(cover_h / COVER_RATIO)
-    local cw = first and first.file and KoboldWidgets.coverSize(first.file, cover_w, cover_h) or cover_w
-    local thumb = VerticalGroup:new{ align = "center" }
-    if stacked then
-        local inset = Screen:scaleBySize(4)
-        for k = 2, 1, -1 do
-            thumb[#thumb + 1] = LineWidget:new{
-                dimen = Geom:new{ w = math.max(1, cw - 2 * k * inset), h = line_h },
-                background = Blitbuffer.COLOR_DARK_GRAY,
-            }
-            thumb[#thumb + 1] = VerticalSpan:new{ width = line_gap }
-        end
-    end
-    if first and first.file then
-        thumb[#thumb + 1] = Rounded.cover(first.file, cover_w, cover_h)
+    -- The picture: with two or more books, ONE cover-shaped box (a book's
+    -- proportion) with a mosaic of up to three covers inside, as Google Play
+    -- Books shows its collections; with one book, its cover; with none (a
+    -- collection that is empty), the grey tile with its icon.
+    local second = group.books[2]
+    local box_w = math.floor(L.thumb_h / COVER_RATIO)
+    local thumb
+    if self.tab == "collections" then
+        -- the folders' card with the collections icon in its header in the
+        -- name's place (the text beside has the name and the count)
+        thumb = FolderCard.build(group.name, #group.books, first and first.file, box_w, L.thumb_h,
+            { icon = "book-marked", compact = true })
+    elseif first and first.file and second and second.file then
+        local files = { first.file, second.file }
+        if group.books[3] and group.books[3].file then files[3] = group.books[3].file end
+        thumb = MosaicCover.build(files, box_w, L.thumb_h)
+    elseif first and first.file then
+        thumb = Rounded.cover(first.file, box_w, L.thumb_h)
     else
-        -- a collection with no books yet: the grey tile with its icon, as in the grid
-        thumb[#thumb + 1] = emptyCollectionTile(cover_w, cover_h)
+        thumb = emptyCollectionTile(box_w, L.thumb_h)
     end
 
     -- Authors of a series: the first book's, which the others share in
     -- almost every series. (An author's or a collection's row has no such line.)
     local authors = self.tab == "series" and first and first.authors or nil
-    local text_w = L.list_w - L.thumb_w - L.col_gap
+    -- The arrow at the end of the row (the long one when icons/arrow-right.svg is
+    -- there, else the chevron) takes its own room.
+    local arrow_w = Screen:scaleBySize(36)
+    local text_w = L.list_w - L.thumb_w - L.col_gap - arrow_w
     local top = VerticalGroup:new{
         align = "left",
         TextWidget:new{ text = group.name, face = KoboldWidgets.face(17), max_width = text_w },
@@ -1408,11 +1454,14 @@ function KoboldMyBooks:buildSeriesRow(group)
         top[#top + 1] = VerticalSpan:new{ width = Screen:scaleBySize(4) }
         top[#top + 1] = TextWidget:new{ text = authors, face = KoboldWidgets.secondaryFace(14), max_width = text_w }
     end
+    -- the count goes right under the name (and the author), the whole block
+    -- centred in the row, exactly as in a folder's row
     local count = TextWidget:new{
-        text = countText(#group.books), face = KoboldWidgets.secondaryFace(14), max_width = text_w,
+        text = countText(#group.books), face = KoboldWidgets.secondaryFace(14),
+        fgcolor = KoboldWidgets.subtitleColor(), max_width = text_w,
     }
-    local pad = L.row_pad
-    local fill = math.max(0, row_h - 2 * pad - top:getSize().h - count:getSize().h)
+    top[#top + 1] = VerticalSpan:new{ width = Screen:scaleBySize(4) }
+    top[#top + 1] = count
 
     -- Exactly the list's width: rows sized by their text made the list
     -- narrower on a page with a single series (no separator lines to set
@@ -1420,13 +1469,13 @@ function KoboldMyBooks:buildSeriesRow(group)
     return KoboldWidgets.fixed(L.list_w, row_h, HorizontalGroup:new{
         CenterContainer:new{ dimen = Geom:new{ w = L.thumb_w, h = row_h }, thumb },
         HorizontalSpan:new{ width = L.col_gap },
-        VerticalGroup:new{
-            align = "left",
-            VerticalSpan:new{ width = pad },
+        LeftContainer:new{
+            dimen = Geom:new{ w = text_w, h = row_h },
             top,
-            VerticalSpan:new{ width = fill },
-            count,
-            VerticalSpan:new{ width = pad },
+        },
+        RightContainer:new{
+            dimen = Geom:new{ w = arrow_w, h = row_h },
+            OptionSheet.iconWidget(groupArrow(), Screen:scaleBySize(20), Blitbuffer.Color8(0x55)),
         },
     })
 end
@@ -1458,6 +1507,7 @@ end
 -- the side bar stays put on a short last page.
 function KoboldMyBooks:buildList()
     local L = self.L
+    self.folder_info, self.folder_books = {}, nil   -- fresh data for the folder cards
     if #self.list == 0 then
         return CenterContainer:new{
             dimen = Geom:new{ w = L.list_w, h = L.list_h },
@@ -1557,30 +1607,66 @@ local function itemsText(count)
     return count == 1 and _("1 item") or string.format(_("%d items"), count)
 end
 
--- A folder in grid view (Files): a light grey tile with the folder icon and,
--- lying on its foot, the same black pill as the folders of Home, with the
--- folder's name and how many items it holds. The tile follows Settings >
--- Rounded corners: with that off it has square corners (the pill stays as is).
+-- What a folder of the Files grid shows: how many books it holds (those in its
+-- subfolders too) and its first book, whose cover is the card's background.
+-- The first book is the one that comes first by name among the books directly
+-- in the folder; with none there, the first of its subfolders. Both come from
+-- the library scan (already in memory), never from reading the disk again.
+function KoboldMyBooks:folderInfo(path)
+    self.folder_info = self.folder_info or {}
+    local cached = self.folder_info[path]
+    if cached then return cached end
+    if not self.folder_books then
+        local ok, books = pcall(KoboldLibrary.scan)
+        self.folder_books = (ok and type(books) == "table") and books or false
+    end
+    local info = { count = 0, file = nil }
+    if self.folder_books then
+        local prefix = path .. "/"
+        -- a home folder saved with a trailing "/" gives the scan paths with "//"
+        local home = G_reader_settings and G_reader_settings:readSetting("home_dir")
+        local doubled = type(home) == "string" and home:sub(-1) == "/"
+        local n, best, best_key = 0, nil, nil
+        for _i, b in ipairs(self.folder_books) do
+            local f = b.file
+            local cmp = f
+            if f and doubled then cmp = f:gsub("//+", "/") end
+            if cmp and cmp:sub(1, #prefix) == prefix then
+                n = n + 1
+                local rel = cmp:sub(#prefix + 1)
+                -- books in the folder itself ("0") before those in subfolders ("1")
+                local key = (rel:find("/", 1, true) and "1" or "0") .. rel:lower()
+                if not best_key or key < best_key then best, best_key = f, key end
+            end
+        end
+        info.count, info.file = n, best
+    else
+        info.count = folderCount(path)
+    end
+    self.folder_info[path] = info
+    return info
+end
+
+-- A folder in grid view (Files): a card like the collections of a Kindle. The
+-- folder's name on a white header; below it, the cover of its first book as
+-- the background (grey when it has no book) with a folder icon on it holding
+-- the number of books inside (see folder_card.lua). The card follows Settings
+-- > Rounded corners and the cover outline.
 function KoboldMyBooks:buildFolderTile(item)
     local L = self.L
-    local square = not Rounded.enabled()
-    local w, h = L.grid_cell_w, L.grid_cover_h
-    local icon_size = math.floor(math.min(w, h) * 0.45)
-    local tile = FrameContainer:new{
-        width = w, height = h,
-        bordersize = 0, margin = 0, padding = 0,
-        radius = square and 0 or Screen:scaleBySize(6),
-        background = Blitbuffer.Color8(0xDD),
-        CenterContainer:new{
-            dimen = Geom:new{ w = w, h = h },
-            KoboldWidgets.icon("folder", icon_size, { fallback = "appbar.filebrowser" }),
-        },
-    }
-    return OverlapGroup:new{
-        dimen = Geom:new{ w = w, h = h },
-        tile,
-        CoverBadge.titlePill(item.name, folderCount(item.path), w, h, math.floor(w / 2)),
-    }
+    local info = self:folderInfo(item.path)
+    return FolderCard.build(item.name, info.count, info.file, L.grid_cell_w, L.grid_cover_h)
+end
+
+-- A collection in grid view: the same card as a folder (name on the header,
+-- first book's cover, a pill with the number of books), with the collections
+-- icon in the place of the folder's. Its name and count are on the card, so
+-- no text goes under it and it is as tall as a cover (the cover-only cell).
+function KoboldMyBooks:buildCollectionTile(item)
+    local L = self.L
+    local first = item.books[1] and item.books[1].file
+    return FolderCard.build(item.name, #item.books, first, L.grid_cell_w, L.grid_cover_h,
+        { icon = "book-marked" })
 end
 
 -- One "..." icon shared by every cell (made once, freed with the screen).
@@ -1607,6 +1693,7 @@ end
 -- Covers stand on a common bottom line. Exactly grid_h tall.
 function KoboldMyBooks:buildGrid()
     local L = self.L
+    self.folder_info, self.folder_books = {}, nil
     if #self.list == 0 then
         return CenterContainer:new{
             dimen = Geom:new{ w = L.content_w, h = L.grid_h },
@@ -1633,33 +1720,15 @@ function KoboldMyBooks:buildGrid()
                 local cover
                 if item.is_dir then
                     cover = nil   -- a folder tile is built whole below
-                elseif file and is_group and #item.books > 1 then
-                    -- A group of several books looks like a series row of the
-                    -- list: two short lines stacked above the first book's
-                    -- cover, which is shortened to make room for them.
-                    local line_h, line_gap = Screen:scaleBySize(2), Screen:scaleBySize(2)
-                    local inset = Screen:scaleBySize(4)
-                    local stack_h = 2 * (line_h + line_gap)
-                    local cov_h = L.grid_cover_h - stack_h
-                    local sw, sh = KoboldWidgets.coverBox(file, L.grid_cell_w, cov_h)
-                    sw = math.min(sw or L.grid_cell_w, L.grid_cell_w)
-                    sh = math.min(sh or cov_h, cov_h)
-                    local stack = VerticalGroup:new{
-                        align = "left",
-                        VerticalSpan:new{ width = cov_h - sh },
-                    }
-                    for k = 2, 1, -1 do
-                        stack[#stack + 1] = HorizontalGroup:new{
-                            HorizontalSpan:new{ width = k * inset },
-                            LineWidget:new{
-                                dimen = Geom:new{ w = math.max(1, sw - 2 * k * inset), h = line_h },
-                                background = Blitbuffer.COLOR_DARK_GRAY,
-                            },
-                        }
-                        stack[#stack + 1] = VerticalSpan:new{ width = line_gap }
-                    end
-                    stack[#stack + 1] = Rounded.cover(file, L.grid_cell_w, cov_h)
-                    cover = KoboldWidgets.fixed(L.grid_cell_w, L.grid_cover_h, stack)
+                elseif is_group and self.tab == "collections" then
+                    cover = nil   -- so is a collection's card
+                elseif file and is_group and #item.books > 1 and item.books[2].file then
+                    -- A group of several books: one cover-shaped box with a
+                    -- mosaic of its first three covers (see mosaic_cover.lua).
+                    local files = { file, item.books[2].file }
+                    if item.books[3] and item.books[3].file then files[3] = item.books[3].file end
+                    cover = KoboldWidgets.fixed(L.grid_cell_w, L.grid_cover_h,
+                        MosaicCover.build(files, L.grid_cell_w, L.grid_cover_h))
                 elseif file then
                     local _sw, sh = KoboldWidgets.coverBox(file, L.grid_cell_w, L.grid_cover_h)
                     cover = KoboldWidgets.fixed(L.grid_cell_w, L.grid_cover_h, VerticalGroup:new{
@@ -1673,6 +1742,8 @@ function KoboldMyBooks:buildGrid()
                 end
                 if item.is_dir then
                     row[#row + 1] = self:buildFolderTile(item)
+                elseif is_group and self.tab == "collections" then
+                    row[#row + 1] = self:buildCollectionTile(item)
                 elseif is_group then
                     row[#row + 1] = VerticalGroup:new{
                         align = "left",
@@ -1886,12 +1957,16 @@ function KoboldMyBooks:buildFolderRow(item)
     local L = self.L
     local _n, _slot, row_h = self:rowSize()
     local count = folderCount(item.path)
-    local icon_size = math.floor(L.thumb_w * 0.8)
+    -- the folders' card with the folder icon in its header in the name's
+    -- place (the text beside has the name and the count)
+    local info = self:folderInfo(item.path)
+    local thumb = FolderCard.build(item.name, info.count, info.file, L.thumb_w, L.thumb_h,
+        { compact = true })
     local text_w = L.list_w - L.thumb_w - 3 * L.col_gap - L.chevron
     return HorizontalGroup:new{
         CenterContainer:new{
             dimen = Geom:new{ w = L.thumb_w, h = row_h },
-            KoboldWidgets.icon("folder", icon_size, { fallback = "appbar.filebrowser" }),
+            thumb,
         },
         HorizontalSpan:new{ width = L.col_gap },
         LeftContainer:new{

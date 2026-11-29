@@ -63,6 +63,19 @@ local function readCollection()
     return nil
 end
 
+-- The first book (its file) and how many books a collection holds, for the
+-- header of its menu. The Library's groups carry them as `books` (each with
+-- its `file`); Home's cards as `files`.
+local function collectionBooks(group)
+    if group.books then
+        return group.books[1] and group.books[1].file, #group.books
+    end
+    if group.files then
+        return group.files[1], #group.files
+    end
+    return nil, 0
+end
+
 -- Options for one collection, as a row of Kobold's own menu (book_menu.lua):
 -- its name (a title that also opens it), Rename, Add to it and Remove.
 -- `anchor` (a Geom) and `align` ("side", "left" or "right") say where the
@@ -78,9 +91,11 @@ function Methods:showCollectionOptions(group, anchor, align)
             { text = _("Disable collection"), icon = { "square-minus", "trash-2" },
               action = function() self:confirmDisableUncollected() end },
         }
+        local first, count = collectionBooks(group)
         require("kobold.ui.book_menu").show{
             items = items, screen = self, anchor = anchor,
             align = align ~= "side" and align or nil, side = align == "side",
+            header = { kind = "collection", file = first, count = count },
         }
         return
     end
@@ -92,19 +107,29 @@ function Methods:showCollectionOptions(group, anchor, align)
           action = function() self:openGroup(group) end },
     }
     local editable = name ~= RC.default_collection_name
+    -- Favorites and To be read are not removed: they are switched off (they
+    -- leave Collections, and Settings brings them back).
+    local special = require("kobold.data.chips").collectionKind(RC, name)
     if editable then
         items[#items + 1] = { text = _("Rename collection"), icon = "square-arrow-right-enter",
             action = function() self:renameCollection(group) end }
     end
     items[#items + 1] = { text = string.format(_("Add to %s"), group.name), icon = "square-plus",
         action = function() self:addBookToCollection(group) end }
-    if editable then
+    if special then
+        items[#items + 1] = { text = _("Disable collection"), icon = { "square-minus", "trash-2" },
+            action = function() self:confirmDisableCollection(group, special) end }
+    elseif editable then
         items[#items + 1] = { text = _("Remove Collection"), icon = "trash-2",
             action = function() self:confirmRemoveCollection(group) end }
     end
+    -- the header of the sheet: the collection's first cover (or its grey tile
+    -- when it is empty), its name and how many books it holds
+    local first, count = collectionBooks(group)
     require("kobold.ui.book_menu").show{
         items = items, screen = self, anchor = anchor,
         align = align ~= "side" and align or nil, side = align == "side",
+        header = { kind = "collection", file = first, count = count },
     }
 end
 
@@ -245,6 +270,33 @@ function Methods:confirmDisableUncollected()
     }
 end
 
+-- "Disable collection" on Favorites / To be read (`kind`: "favorites" or
+-- "tbr"): the same as for Uncollected. The books and the collection stay in
+-- KOReader; it only stops being listed in Collections (Home or the Library,
+-- whichever this is) until it is switched on again in Settings.
+function Methods:confirmDisableCollection(group, kind)
+    local Chips = require("kobold.data.chips")
+    local on_home = self.is_home_host == true
+    local name = group.name
+    local message = on_home
+        and _("%s leaves Collections. To turn it back on:\n1. More > Settings\n2. Shelves > Collections\n3. Under Show in Collections, switch on %s")
+        or _("%s leaves Collections. To turn it back on:\n1. More > Settings\n2. Library options > Tabs > Collections\n3. Under Show in Collections, switch on %s")
+    ConfirmSheet.show{
+        title = string.format(_("Disable %s?"), name),
+        message = string.format(message, name, name),
+        confirm_text = _("Disable"),
+        on_confirm = function()
+            if on_home then
+                Chips.setCollectionShown(kind, false)
+            else
+                Chips.setLibraryCollectionShown(kind, false)
+            end
+            Toast.show(string.format(_("%s disabled."), name))
+            self:scheduleReload()
+        end,
+    }
+end
+
 -- Menu of the actions button in selection mode inside Uncollected: add the
 -- selected books to collections, or select every book of the list.
 function Methods:showUncollectedSelectionMenu(rect)
@@ -278,6 +330,8 @@ end
 -- ("2 of 5 already added") and only gets the rest.
 function Methods:addSelectedToCollections(only)
     local RC = readCollection()
+    -- To be read is listed here too, even if nobody made it yet
+    if RC then pcall(function() require("kobold.data.chips").ensureTbrIfWanted() end) end
     -- `only`: a list of files (holding one book of Uncollected); with none, the selection
     local paths = only or Clipboard.selected()
     if not RC or #paths == 0 then return end
