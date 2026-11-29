@@ -183,6 +183,7 @@ function M.setEnabled(id, on)
             end
             c.enabled = on and true or false
             writeSaved(list)
+            if id == "tbr" and c.enabled then M.ensureTbr() end
             return true
         end
     end
@@ -252,7 +253,12 @@ local function squash(s)
     return (tostring(s):lower():gsub("[^%w]", ""))
 end
 
-local TBR_NAMES = { toberead = true, tbr = true }
+-- (compared without spaces, accents or punctuation: "Por leer" -> "porleer")
+local TBR_NAMES = {
+    toberead = true, tbr = true,
+    porleer = true, paraleer = true, quieroleer = true,   -- Spanish
+    paraler = true, querler = true,                        -- Portuguese
+}
 
 -- Which special collection `name` is: "favorites", "tbr" (To be read), or nil
 -- for any other collection. Favorites is the built-in one (stored as
@@ -275,6 +281,51 @@ function M.collectionKey(RC, kind)
     return nil
 end
 
+-- To be read is a collection like any other of KOReader's: it exists only once
+-- somebody makes one, and nothing here made it, so it was missing from every
+-- list (Collections, the pickers that put a book in a collection). It is made
+-- when it is needed: its chip or one of its switches is turned on, or a
+-- picker is about to list the collections. Its name is the translated "To be
+-- read" when that is a name this file recognises as To be read, else the
+-- English one (so it is never made twice).
+local function tbrName(rc)
+    local mine = _("To be read")
+    if M.collectionKind(rc, mine) == "tbr" then return mine end
+    return "To be read"
+end
+
+-- The key of the To be read collection, made first when there is none; nil if
+-- KOReader's collections are not available.
+function M.ensureTbr()
+    local ok, rc = pcall(require, "readcollection")
+    if not (ok and rc and rc.addCollection) then return nil end
+    if not rc.coll and rc._read then pcall(rc._read, rc) end
+    if type(rc.coll) ~= "table" then return nil end
+    local key = M.collectionKey(rc, "tbr")
+    if key then return key end
+    local name = tbrName(rc)
+    local made = pcall(function()
+        rc:addCollection(name)
+        rc:write()
+    end)
+    if made and rc.coll[name] ~= nil then return name end
+    return nil
+end
+
+-- True unless To be read is off everywhere: its chip, and its switch in the
+-- Collections of Home and of the Library.
+function M.tbrWanted()
+    for _i, c in ipairs(M.list()) do
+        if c.id == "tbr" and c.enabled then return true end
+    end
+    return M.collectionShown("tbr") or M.libraryCollectionShown("tbr")
+end
+
+function M.ensureTbrIfWanted()
+    if M.tbrWanted() then return M.ensureTbr() end
+    return nil
+end
+
 -- Names of the collections that can get a chip, sorted: every KOReader
 -- collection except Favorites and To be read.
 function M.collectionNames()
@@ -289,6 +340,15 @@ function M.collectionNames()
     end
     table.sort(names, function(a, b) return a:lower() < b:lower() end)
     return names
+end
+
+-- Open screens (the Library's tabs) redraw when KoboldPrefs' revision goes up.
+-- A "shown" switch lives in KOReader's settings, not in KoboldPrefs, so it
+-- tells them itself: without this the Library kept the old list of
+-- collections after Favorites / To be read / Uncollected was switched.
+local function tellScreens()
+    local ok, Prefs = pcall(require, "kobold.data.prefs")
+    if ok and Prefs and Prefs.touch then Prefs.touch() end
 end
 
 local LIB_SHOWN_KEY = "kikome_library_collections_shown"
@@ -336,6 +396,8 @@ function M.setLibraryCollectionShown(kind, on)
     for k, v in pairs(readLibraryShown()) do out[k] = v end
     out[kind] = on and true or false
     pcall(function() G_reader_settings:saveSetting(LIB_SHOWN_KEY, out) end)
+    if kind == "tbr" and on then M.ensureTbr() end
+    tellScreens()
     return true
 end
 
@@ -361,6 +423,8 @@ function M.setCollectionShown(kind, on)
     for k, v in pairs(readShown()) do out[k] = v end
     out[kind] = on and true or false
     pcall(function() G_reader_settings:saveSetting(SHOWN_KEY, out) end)
+    if kind == "tbr" and on then M.ensureTbr() end
+    tellScreens()
     return true
 end
 

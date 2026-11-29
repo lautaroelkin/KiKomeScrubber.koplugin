@@ -184,8 +184,12 @@ end
 
 -- The rest of the Home data around the right column `right`.
 finishHomeData = function(t, all_files, my_books, right)
+    local t_read = KoboldPerf.start()
+    local reading = KoboldHomeData.getCurrentlyReading(12)
+    KoboldPerf.log("home currently reading", t_read, "books=%d", #reading)
+    local t_stats = KoboldPerf.start()
     local data = {
-        reading = KoboldHomeData.getCurrentlyReading(12),
+        reading = reading,
         latest = KoboldHomeData.getLatestRead(),
         stats = {
             line1 = KoboldHomeData.statsLine("stats_line1"),
@@ -195,6 +199,7 @@ finishHomeData = function(t, all_files, my_books, right)
         right = right,
         total = #all_files,
     }
+    KoboldPerf.log("home stats lines", t_stats)
     KoboldPerf.log("home data", t, "books=%d", #all_files)
     return data
 end

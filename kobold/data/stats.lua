@@ -205,8 +205,50 @@ function KoboldStats.secondsPerPage(md5s)
     if fp and m and m.fp == fp then return m.result end
 
     withDB(function(conn)
+        -- Fast path: KOReader keeps each book's total reading time and distinct
+        -- pages in its own row, so every book comes from ONE small query. The
+        -- per-page view below is what took hundreds of milliseconds. A book
+        -- whose row has no totals (older database) goes the long way after.
+        local slow = {}
+        local quoted = {}
         for _i, md5 in ipairs(md5s) do
-            if md5:match("^%x+$") then
+            if md5:match("^%x+$") then quoted[#quoted + 1] = "'" .. md5 .. "'" end
+        end
+        local answered = {}
+        local ok_fast = pcall(function()
+            local res = conn:exec("SELECT md5, total_read_time, total_read_pages FROM book WHERE md5 IN ("
+                .. table.concat(quoted, ",") .. ") ORDER BY last_open ASC;")
+            if res and res[1] then
+                for i, md5 in ipairs(res[1]) do
+                    local total, pages = tonumber(res[2] and res[2][i]), tonumber(res[3] and res[3][i])
+                    if total and pages then
+                        answered[md5] = true
+                        rates[md5] = (pages > 0 and total > 0) and (total / pages) or nil
+                    else
+                        answered[md5] = nil
+                        rates[md5] = nil
+                    end
+                end
+            end
+        end)
+        for _i, md5 in ipairs(md5s) do
+            if md5:match("^%x+$") and not (ok_fast and answered[md5]) then slow[#slow + 1] = md5 end
+        end
+        if ok_fast and #slow > 0 then
+            -- a book the database has no row for needs no long query either
+            local known = {}
+            local ok_known = pcall(function()
+                local res = conn:exec("SELECT md5 FROM book WHERE md5 IN (" .. table.concat(quoted, ",") .. ");")
+                if res and res[1] then for _j, m in ipairs(res[1]) do known[m] = true end end
+            end)
+            if ok_known then
+                local keep = {}
+                for _j, md5 in ipairs(slow) do if known[md5] then keep[#keep + 1] = md5 end end
+                slow = keep
+            end
+        end
+        for _i, md5 in ipairs(slow) do
+            do
                 local id = firstValue(conn, string.format(
                     "SELECT id FROM book WHERE md5 = '%s' ORDER BY last_open DESC LIMIT 1;", md5), 1)
                 if id then
