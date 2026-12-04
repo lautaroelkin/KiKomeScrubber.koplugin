@@ -284,6 +284,13 @@ function Kobold:onCloseDocument()
         Park.noteRealClose()
         if Park.isFinishing() or Park.isSwitching() then return end
     end
+    -- KOReader closes the book only to open it again (reloadDocument: the
+    -- seamless reload after a rotation re-render; switchDocument; the events
+    -- that show or set up a reader): it marks the ReaderUI as tearing_down
+    -- before closing. The book is not closing for good, so no pill. A real
+    -- close to the library never sets it. (After the Park block so
+    -- Park.noteRealClose() above still runs.)
+    if self.ui and self.ui.tearing_down then return end
     local Splash = package.loaded["kobold.ui.cover_splash"]
     if Splash and Splash.region() then return end
     if Session.returning() then
@@ -361,6 +368,12 @@ end
 -- The reader menu has built its items by now (or is about to be shown).
 function Kobold:onReaderReady()
     self:_wireFastFileBrowserTab(true)
+    -- The book is open: a "Closing" pill left from before (it is modal and
+    -- blocks taps until it is closed) goes away now, not 15 s later.
+    do
+        local Transition = package.loaded["kobold.ui.transition"]
+        if Transition then pcall(Transition.close) end
+    end
     local Splash = package.loaded["kobold.ui.cover_splash"]
     if Splash and Splash.region() then
         Splash.close()
