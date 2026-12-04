@@ -79,6 +79,33 @@ msgstr "Inicio"
 msgid "Library"
 msgstr "Biblioteca"
 
+msgid "Your Books"
+msgstr "Tus libros"
+
+msgid "1 action"
+msgstr "1 acción"
+
+msgid "%d actions"
+msgstr "%d acciones"
+
+msgid "All categories"
+msgstr "Todas las categorías"
+
+msgid "How should they run?"
+msgstr "¿Cómo se ejecutan?"
+
+msgid "Show a menu"
+msgstr "Mostrar un menú"
+
+msgid "One after another"
+msgstr "Una detrás de otra"
+
+msgid "Several actions"
+msgstr "Varias acciones"
+
+msgid "Menu"
+msgstr "Menú"
+
 msgid "Series"
 msgstr "Series"
 
@@ -2185,8 +2212,8 @@ msgstr "Centro de acciones"
 msgid "On"
 msgstr "Activado"
 
-msgid "No actions here yet. Choose them in Settings > Your actions > Action center."
-msgstr "Todavía no hay acciones acá. Elegilas en Ajustes > Tus acciones > Centro de acciones."
+msgid "No actions here yet. Choose them in Settings > Actions Manager > Action center."
+msgstr "Todavía no hay acciones acá. Elegilas en Ajustes > Gestor de acciones > Centro de acciones."
 
 msgid "A first tab in KOReader's menu, on Home and in books, with the book you are reading and your actions."
 msgstr "Un primer tab en el menú de KOReader, en Inicio y dentro de los libros, con el libro que estás leyendo y tus acciones."
@@ -2236,3 +2263,66 @@ msgstr "%s sale de Colecciones. Para volver a activarlo:\n1. Más > Ajustes\n2. 
 
 msgid "%s leaves Collections. To turn it back on:\n1. More > Settings\n2. Library options > Tabs > Collections\n3. Under Show in Collections, switch on %s"
 msgstr "%s sale de Colecciones. Para volver a activarlo:\n1. Más > Ajustes\n2. Opciones de la biblioteca > Pestañas > Colecciones\n3. En Mostrar en Colecciones, activa %s"
+
+msgid "Actions Manager"
+msgstr "Gestor de acciones"
+
+msgid "Your Actions"
+msgstr "Tus acciones"
+
+msgid "Clear all"
+msgstr "Borrar todo"
+
+msgid "This action needs a value: "
+msgstr "Esta acción necesita un valor: "
+
+msgid "Needs a value"
+msgstr "Necesita un valor"
+
+msgid "Use value"
+msgstr "Usar valor"
+
+msgid "Choose a value"
+msgstr "Elige un valor"
+
+msgid "This action has no values to choose from."
+msgstr "Esta acción no tiene valores para elegir."
+
+msgid "KOReader menu"
+msgstr "Menú de KOReader"
+
+msgid "No KOReader menus were found."
+msgstr "No se encontraron menús de KOReader."
+
+msgid "Open this menu"
+msgstr "Abrir este menú"
+
+msgid "%s could not be opened."
+msgstr "No se pudo abrir %s."
+
+msgid "These are KOReader's own menus. What you change in them is KOReader's, not KiKome's."
+msgstr "Estos son los menús propios de KOReader. Lo que cambies aquí es de KOReader, no de KiKome."
+
+msgid "%s is not available here."
+msgstr "%s no está disponible aquí."
+
+msgid "Which KOReader menu?"
+msgstr "¿Qué menú de KOReader?"
+
+msgid "Library menu"
+msgstr "Menú de la biblioteca"
+
+msgid "Book menu"
+msgstr "Menú del libro"
+
+msgid "Book"
+msgstr "Libro"
+
+msgid "This menu is not available any more."
+msgstr "Este menú ya no está disponible."
+
+msgid "There is nothing here."
+msgstr "No hay nada aquí."
+
+msgid "No results for “%s”."
+msgstr "Sin resultados para “%s”."
