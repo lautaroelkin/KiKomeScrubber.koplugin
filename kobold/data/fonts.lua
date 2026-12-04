@@ -127,6 +127,58 @@ function KoboldFonts.face(role, size)
     return KoboldFonts.systemFace(size)
 end
 
+-- The italic of the font chosen for a role (the same family, italic, same
+-- weight), as a face, or nil when that font has none: the caller then keeps
+-- the font as it is. Never another family: it is always the user's font (or
+-- KOReader's own one, when nothing is chosen). A font that is itself italic is
+-- used as it is.
+local italic_cache = {}  -- font path -> path of its italic, or false
+
+local function familyOf(name)
+    local n = tostring(name or ""):lower()
+    n = n:gsub("italic", ""):gsub("oblique", ""):gsub("bold", ""):gsub("regular", "")
+    n = n:gsub("[%s%-_]+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+    return n
+end
+
+function KoboldFonts.italicFace(role, size)
+    local ok, face = pcall(function()
+        local FontList = require("fontlist")
+        local infos = FontList.fontinfo
+        local paths = FontList:getFontList()
+        if type(infos) ~= "table" or type(paths) ~= "table" then return nil end
+        local chosen = KoboldFonts.chosen(role)
+        local base_name = chosen and baseName(chosen)
+            or (type(Font.fontmap) == "table" and Font.fontmap[SYSTEM_FONT]) or nil
+        local base
+        for _i, path in ipairs(paths) do
+            if path == chosen or (base_name and baseName(path) == base_name) then base = path; break end
+        end
+        if not base then return nil end
+        local info = type(infos[base]) == "table" and infos[base][1] or nil
+        if info and isTrue(info.italic) then return KoboldFonts.face(role, size) end
+        if italic_cache[base] == nil then
+            italic_cache[base] = false
+            if info and info.name then
+                local family, bold = familyOf(info.name), isTrue(info.bold)
+                for _i, path in ipairs(paths) do
+                    local other = type(infos[path]) == "table" and infos[path][1] or nil
+                    if other and isTrue(other.italic) and isTrue(other.bold) == bold
+                            and familyOf(other.name) == family and not hidden(path) then
+                        italic_cache[base] = path
+                        break
+                    end
+                end
+            end
+        end
+        local path = italic_cache[base]
+        if not path then return nil end
+        return KoboldFonts.faceForPath(path, size)
+    end)
+    if ok then return face end
+    return nil
+end
+
 ---------------------------------------------------------------------------
 -- The list of fonts to choose from
 ---------------------------------------------------------------------------

@@ -16,6 +16,7 @@
 --   CustomActions.run(id, ui)     runs it (ui: the reader, from inside a book); false when it could not run
 --   CustomActions.state(c)        true / false: what it toggles is on / off now; nil: no such state
 --   CustomActions.describe(c)     "KOReader action · Toggle night mode"
+--   CustomActions.kindLabel(c)    "KOReader action", "KOReader menu", "Plugin" or "Several actions"
 --
 --   CustomActions.surfaceList(surface)
 --                                 every action of the library in the order of that
@@ -38,10 +39,22 @@
 --
 -- An action is a table:
 --   { id = "act:3", name = "Night mode", icon = "/path/to/icon.svg" | "kobold:moon" | nil,
---     kind = "action",  action = <KOReader action id>
+--     kind = "action",  action = <KOReader action id>, value = <its value, for the
+--                       actions that ask for one: a number or a name from a list>
 --       or kind = "plugin", module = <file browser key>, entry = <menu key>,
+--       or kind = "menu", path = { <id of a tab of KOReader's menu>, <id of a submenu>, ... },
+--                       row = { id = <id of a setting in it>, or text = <its fixed name>, title = <name> }
+--                       (with `row`: runs that setting of KOReader's menu; without it, opens
+--                       the menu on its own; see ui/koreader_menu.lua),
+--       or kind = "multi", steps = { <step>, ... }, mode = "menu" | "sequence",
 --     target = "Toggle night mode"   -- the title of what it runs, for display
 --   }
+-- A "multi" action runs several things: tapping it either shows a menu of them
+-- (mode "menu", the default: tap the one you want) or runs them one after another
+-- in the order of `steps` (mode "sequence"). A step is
+--   { kind = "action", action = <KOReader action id>, value = ..., title = "..." }  or
+--   { kind = "plugin", module = ..., entry = ..., title = "..." }  or
+--   { kind = "menu", path = { ... }, row = { ... }, title = "..." }.
 -- The icon is a file (svg or png) or "kobold:<name>" for one of the plugin's own
 -- (see ui/action_icon.lua, which draws it). nil draws the default icon.
 
@@ -65,18 +78,85 @@ local function text(v)
     return (type(v) == "string" and v ~= "") and v or nil
 end
 
+-- The value of an action that asks for one (a number, a name from a list).
+local function value(v)
+    local t = type(v)
+    if t == "number" or t == "boolean" or (t == "string" and v ~= "") then return v end
+    return nil
+end
+
+-- The path of a "menu" action: a list of ids (strings), or nil when it is not usable.
+local function cleanPath(p)
+    if type(p) ~= "table" then return nil end
+    local out = {}
+    for _i, id in ipairs(p) do
+        if type(id) ~= "string" or id == "" then return nil end
+        out[#out + 1] = id
+    end
+    return #out > 0 and out or nil
+end
+
+-- The setting a "menu" action runs inside its menu: { id, text, title }, or nil.
+local function cleanRow(r)
+    if type(r) ~= "table" then return nil end
+    local id, fixed, title = text(r.id), text(r.text), text(r.title)
+    if not (id or fixed) then return nil end
+    return { id = id, text = (not id) and fixed or nil, title = title or id or fixed }
+end
+
+-- A clean copy of one step of a "multi" action, or nil when it is not usable.
+local function normaliseStep(st)
+    if type(st) ~= "table" then return nil end
+    if st.kind == "plugin" then
+        local module, entry = text(st.module), text(st.entry)
+        if module and entry then
+            return { kind = "plugin", module = module, entry = entry, title = text(st.title) }
+        end
+        return nil
+    end
+    if st.kind == "menu" then
+        local path = cleanPath(st.path)
+        if path then return { kind = "menu", path = path, row = cleanRow(st.row), title = text(st.title) } end
+        return nil
+    end
+    local action = text(st.action)
+    if action then return { kind = "action", action = action, title = text(st.title), value = value(st.value) } end
+    return nil
+end
+
 -- A clean copy of a saved entry, or nil when it is not usable.
 local function normalise(e)
     if type(e) ~= "table" then return nil end
     local id, name = text(e.id), text(e.name)
     if not (id and name) then return nil end
     local c = { id = id, name = name, icon = text(e.icon), target = text(e.target), chips = e.chips }
-    if e.kind == "plugin" then
+    if e.kind == "multi" then
+        local steps = {}
+        for _i, st in ipairs(type(e.steps) == "table" and e.steps or {}) do
+            local step = normaliseStep(st)
+            if step then steps[#steps + 1] = step end
+        end
+        if #steps == 0 then return nil end
+        if #steps == 1 then
+            -- one left: it is a plain action again
+            local only = steps[1]
+            c.kind, c.action, c.module, c.entry = only.kind, only.action, only.module, only.entry
+            c.value, c.path, c.row = only.value, only.path, only.row
+            c.target = c.target or only.title
+        else
+            c.kind, c.steps = "multi", steps
+            c.mode = (e.mode == "sequence") and "sequence" or "menu"
+        end
+    elseif e.kind == "plugin" then
         c.kind, c.module, c.entry = "plugin", text(e.module), text(e.entry)
         if not (c.module and c.entry) then return nil end
+    elseif e.kind == "menu" then
+        c.kind, c.path, c.row = "menu", cleanPath(e.path), cleanRow(e.row)
+        if not c.path then return nil end
     else
         c.kind, c.action = "action", text(e.action)
         if not c.action then return nil end
+        c.value = value(e.value)
     end
     return c
 end
@@ -227,8 +307,8 @@ end
 function CustomActions.save(c)
     local clean = normalise({
         id = c.id or "act:new", name = c.name, icon = c.icon, kind = c.kind,
-        action = c.action, module = c.module, entry = c.entry, target = c.target,
-        chips = c.chips,
+        action = c.action, value = c.value, module = c.module, entry = c.entry, target = c.target,
+        steps = c.steps, mode = c.mode, chips = c.chips, path = c.path, row = c.row,
     })
     if not clean then return nil end
     local list = CustomActions.list()
@@ -292,16 +372,95 @@ function CustomActions.state(c)
         return require("kobold.ui.actions").state(c.action)
     elseif c.kind == "plugin" then
         return require("kobold.data.plugins").state(c.module, c.entry)
+    elseif c.kind == "menu" and c.row then
+        -- a switch of KOReader's menu: on or off, read from the menus that exist now
+        local Menus = require("kobold.data.koreader_menu")
+        local ok, row = pcall(Menus.resolveRow, c.path, c.row, Menus.loadedMenus())
+        if ok and row then return Menus.checked(row) end
     end
     return nil
+end
+
+-- ── Running several ────────────────────────────────────────────────────────
+-- The pause between two actions of a sequence: the first one may open or change
+-- something (Wi-Fi, a dialog) that the next one should find ready.
+local SEQUENCE_DELAY = 0.4
+
+local function stepTitle(step)
+    if step.title then return step.title end
+    if step.kind == "action" then return require("kobold.ui.actions").title(step.action) end
+    if step.kind == "menu" then return (step.row and step.row.title) or step.path[#step.path] end
+    return step.entry
+end
+
+-- Runs one step of a "multi" action; false when it could not run.
+local function runStep(step, ui)
+    if step.kind == "action" then
+        return require("kobold.ui.actions").run(step.action, ui, step.value)
+    end
+    if step.kind == "menu" then
+        local ok = require("kobold.ui.koreader_menu").run(step.path, ui, step.row)
+        if not ok then
+            require("kobold.ui.toast").error(string.format(
+                step.row and _("%s is not available here.") or _("%s could not be opened."), stepTitle(step)))
+        end
+        return ok
+    end
+    local ok = require("kobold.data.plugins").run(step.module, step.entry, ui)
+    if not ok then
+        require("kobold.ui.toast").error(
+            string.format(_("%s is not available. The plugin may be turned off."), stepTitle(step)))
+    end
+    return ok
+end
+
+-- mode "sequence": one after another, in order; one that fails does not stop the rest.
+local function runSequence(c, ui)
+    local UIManager = require("ui/uimanager")
+    local function go(i)
+        local step = c.steps[i]
+        if not step then return end
+        runStep(step, ui)
+        if c.steps[i + 1] then
+            UIManager:scheduleIn(SEQUENCE_DELAY, function() go(i + 1) end)
+        end
+    end
+    go(1)
+    return true
+end
+
+-- mode "menu": a sheet with the actions; the one tapped runs.
+local function showStepMenu(c, ui)
+    local items = {}
+    for _i, step in ipairs(c.steps) do
+        items[#items + 1] = {
+            text = stepTitle(step),
+            icon = (step.kind == "plugin") and "package" or (step.kind == "menu") and "settings-2" or "play",
+            action = function() runStep(step, ui) end,
+        }
+    end
+    require("kobold.ui.book_menu").show{ items = items }
+    return true
 end
 
 -- `ui` (optional): the reader, when the action is run from inside a book.
 function CustomActions.run(id, ui)
     local c = CustomActions.get(id)
     if not c then return false end
+    if c.kind == "multi" then
+        if c.mode == "sequence" then return runSequence(c, ui) end
+        return showStepMenu(c, ui)
+    end
     if c.kind == "action" then
-        return require("kobold.ui.actions").run(c.action, ui)
+        return require("kobold.ui.actions").run(c.action, ui, c.value)
+    end
+    if c.kind == "menu" then
+        local ok = require("kobold.ui.koreader_menu").run(c.path, ui, c.row)
+        if not ok then
+            require("kobold.ui.toast").error(string.format(
+                c.row and _("%s is not available here.") or _("%s could not be opened."), c.name))
+        end
+        return ok
     end
     local ok = require("kobold.data.plugins").run(c.module, c.entry, ui)
     if not ok then
@@ -311,9 +470,25 @@ function CustomActions.run(id, ui)
     return ok
 end
 
+-- What kind of thing an action runs, in a word or two.
+function CustomActions.kindLabel(c)
+    if c.kind == "multi" then return _("Several actions") end
+    if c.kind == "plugin" then return _("Plugin") end
+    if c.kind == "menu" then return _("KOReader menu") end
+    return _("KOReader action")
+end
+
 -- What an action runs, in words: the kind and the title.
 function CustomActions.describe(c)
-    local kind = (c.kind == "plugin") and _("Plugin") or _("KOReader action")
+    if c.kind == "multi" then
+        local names = {}
+        for _i, step in ipairs(c.steps) do names[#names + 1] = stepTitle(step) end
+        if c.mode == "sequence" then
+            return _("One after another") .. " \u{00B7} " .. table.concat(names, " \u{203A} ")
+        end
+        return _("Menu") .. " \u{00B7} " .. table.concat(names, ", ")
+    end
+    local kind = CustomActions.kindLabel(c)
     local target = c.target
     if not target and c.kind == "action" then
         target = require("kobold.ui.actions").title(c.action)
