@@ -43,6 +43,7 @@ local KoboldMeta      = require("kobold.meta")
 local KoboldWidgets   = require("kobold.ui.widgets")
 local Refresh         = require("kobold.ui.refresh")
 local Rounded         = require("kobold.ui.rounded")
+local FolderCard      = require("kobold.ui.folder_card")
 
 local Screen = Device.screen
 local BLACK, WHITE = Blitbuffer.COLOR_BLACK, Blitbuffer.COLOR_WHITE
@@ -178,8 +179,8 @@ function KoboldBookMenu:collect()
     return header, rows
 end
 
--- The picture at the left of the header: a cover, or the tile of a folder / a
--- collection (grey, with its icon, the corners following Rounded corners).
+-- The picture at the left of the header: a cover, or for a folder / a collection
+-- the card of the Library's list (see folder_card.lua).
 function KoboldBookMenu:headerThumb(header, w, h)
     local function tile(radius, icon)
         return FrameContainer:new{
@@ -194,15 +195,13 @@ function KoboldBookMenu:headerThumb(header, w, h)
     if header.kind == "book" then
         return Rounded.cover(header.file, w, h)
     elseif header.kind == "folder" then
-        -- Home shows a folder as a stack of covers: its first one
-        if header.file then return Rounded.cover(header.file, w, h) end
-        return tile(Rounded.enabled() and U(6) or 0,
-            KoboldWidgets.icon("folder", icon_size, { fallback = "appbar.filebrowser" }))
+        -- the card of the Library's list: the folder icon in its header and the
+        -- first book's cover (grey when there is none)
+        return FolderCard.build(header.title or "", header.path and folderCount(header.path) or 0,
+            header.file, w, h, { compact = true })
     elseif header.kind == "collection" then
-        if header.file then return Rounded.cover(header.file, w, h) end
-        -- a collection with no books yet: the grey tile with its icon
-        return tile(Rounded.enabled() and U(10) or 0,
-            OptionSheet.iconWidget("book-marked", icon_size, BLACK))
+        return FolderCard.build(header.title or "", header.count or 0, header.file, w, h,
+            { icon = "book-marked", compact = true })
     end
     return tile(Rounded.enabled() and U(10) or 0,
         OptionSheet.iconWidget(pickIcon(header.icon or "book-marked"), icon_size, BLACK))

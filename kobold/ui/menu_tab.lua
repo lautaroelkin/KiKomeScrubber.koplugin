@@ -4,7 +4,7 @@
 -- stay next to it, so everything else in KOReader is one tap away.
 --
 --   Library  ( ) (#) ( ) ( ) >      inside a book: back to Home (icon + the word, in bold); then the actions chosen in
---                                   Settings > Your actions > Action center, as round
+--                                   Settings > Actions Manager > Action center, as round
 --                                   buttons (icons only) that scroll when they do not fit
 --   [ book you are reading: cover, title, author, progress ]     (swipe it to the side:
 --   [ the recent books, the one being read left out ]             a second page, with lines)
@@ -533,7 +533,7 @@ function MenuTab.buildPanel(touch_menu, ui)
         local KoboldWidgets = require("kobold.ui.widgets")
         local TextBoxWidget = require("ui/widget/textboxwidget")
         group[#group + 1] = TextBoxWidget:new{
-            text = _("No actions here yet. Choose them in Settings > Your actions > Action center."),
+            text = _("No actions here yet. Choose them in Settings > Actions Manager > Action center."),
             face = KoboldWidgets.secondaryFace(15), width = inner, fgcolor = C_SECONDARY,
         }
         group[#group + 1] = VerticalSpan:new{ width = U(18) }

@@ -11,6 +11,7 @@
 --       sort   = { selected = nil,    on_pick = function(id) end },  -- id or nil
 --       alpha  = { selected = nil,    on_pick = function(id) end, toggle = true },
 --       lang   = { list = { "EN", "ES" }, selected = nil, on_pick = function(id) end },
+--       on_clear = function() end,   -- optional: "Clear all" (sorts and filters)
 --   }
 --
 -- status, kind, sort, alpha and lang are toggles: tapping the chosen one again clears
@@ -63,7 +64,7 @@ function ViewSheet.show(o)
     -- With a View part, Sort & Filter is a second section under it; on its own
     -- it is the sheet's title (no empty "View" above it).
     if o.layout and (o.status or o.kind or o.sort or o.alpha or o.lang) then
-        rows[#rows + 1] = { heading = _("Sort & Filter") }
+        rows[#rows + 1] = { heading = _("Sort & Filter"), clear = true }  -- "Clear all" sits on this line
     end
     if o.status then
         rows[#rows + 1] = {
@@ -122,7 +123,10 @@ function ViewSheet.show(o)
         end
     end
     if #cols > 0 then rows[#rows + 1] = { cols = cols } end
-    return OptionSheet.show{ title = o.layout and _("View") or _("Sort & Filter"), rows = rows }
+    return OptionSheet.show{
+        title = o.layout and _("View") or _("Sort & Filter"), rows = rows,
+        on_clear = o.on_clear,
+    }
 end
 
 return ViewSheet

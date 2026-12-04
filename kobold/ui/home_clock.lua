@@ -43,7 +43,7 @@ local HomeClock = {}
 local MIN_QUOTE = 9    -- smallest quote font size (dp)
 local MAX_QUOTE = 21   -- largest quote font size (dp)
 
--- Height of the controls row and gap below the quote box, in dp (matches home_current.lua).
+-- Height of the controls row and the gap between it and the quote box, in dp (matches home_current.lua).
 HomeClock.PILL_H   = 40
 HomeClock.PILL_GAP = 8
 
@@ -147,7 +147,10 @@ function HomeClock.build(o)
     local text, title, author = Literary.pick(o.now or os.time())
     local show_attr = (title or "") ~= "" or (author or "") ~= ""
 
-    local controls, rel_hits, controls_h = buildControls(o.file, o.book_title, W)
+    -- With the marks of the Top of Home modes at the top right (o.pager_w), the
+    -- title of the book being read is cut earlier to leave their place.
+    local pager_room = (o.pager_w and o.pager_w > 0) and (o.pager_w + U(16)) or 0
+    local controls, rel_hits, controls_h = buildControls(o.file, o.book_title, W - pager_room)
     local pill_gap = U(HomeClock.PILL_GAP)
     local box_h    = controls and math.max(U(40), H - controls_h - pill_gap) or H
 
@@ -160,7 +163,7 @@ function HomeClock.build(o)
     local quote = QuoteLayout.build{
         quote = text, title = title, author = author, show_attribution = show_attr,
         width = inner_w, height = inner_h, min_size = MIN_QUOTE, max_size = MAX_QUOTE,
-        attr_scale = 0.75, min_attr_size = 10,
+        attr_scale = 0.75, min_attr_size = 10, attr_one_line = true,
         fonts = fontSet(), emphasis = QuoteLayout.EMPHASIS.bold, line_spacing = 1.0,
         fg = BLACK, accent = BLACK, muted = BLACK,
         align = "left", align_attribution = "left",
@@ -182,7 +185,8 @@ function HomeClock.build(o)
     local body = quote_box
     local hits
     if controls then
-        local controls_y = box_h + pill_gap
+        -- the buttons are on top, the grey box with the quote under them
+        local controls_y = 0
         hits = {
             read  = Geom:new{ x = rel_hits.read.x,  y = controls_y, w = rel_hits.read.w,  h = rel_hits.read.h },
             annot = Geom:new{ x = rel_hits.annot.x, y = controls_y, w = rel_hits.annot.w, h = rel_hits.annot.h },
@@ -190,9 +194,9 @@ function HomeClock.build(o)
         }
         body = VerticalGroup:new{
             align = "left",
-            quote_box,
-            VerticalSpan:new{ width = pill_gap },
             controls,
+            VerticalSpan:new{ width = pill_gap },
+            quote_box,
         }
     end
 

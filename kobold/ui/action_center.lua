@@ -1,6 +1,6 @@
 -- kobold/ui/action_center.lua — KiKome
 -- The Action center: a panel that comes down from the top edge and shows the
--- actions chosen in Settings > Your actions > Action center, as tiles. It opens
+-- actions chosen in Settings > Actions Manager > Action center, as tiles. It opens
 -- with a swipe down from the top edge on Home and Library (taps.lua) and inside
 -- a book (main.lua), or with the "KiKome: Action center" action of KOReader's
 -- gestures. It is off until it is turned on in Settings.
@@ -126,7 +126,7 @@ function Panel:build()
     self.empty = nil
     if #all == 0 then
         self.empty = keep(TextBoxWidget:new{
-            text = _("No actions here yet. Choose them in Settings > Your actions > Action center."),
+            text = _("No actions here yet. Choose them in Settings > Actions Manager > Action center."),
             face = KoboldWidgets.secondaryFace(15), width = W - 2 * inset, fgcolor = C_SECONDARY,
         })
         self.empty_pos = { x = inset, y = y }

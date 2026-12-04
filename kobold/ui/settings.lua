@@ -24,9 +24,12 @@
 --     -- toggle:  setting = "transition",        tap flips the pref (true / nil);
 --     --          default = false                drawn with the same on / off glyph as scrubber_settings
 --     -- action:  callback = function() end      tap runs it
+--     separator = true,                           a thin light gray line under the row (optional)
+--     on_hold  = function() end,                  runs when the row is held (optional; the rows of KOReader's menus)
 --     added    = true,                            a small tick after the name: already added (Add a chip)
 --     -- radio:   checked = bool,                a choice inside a choice page: draws a check,
 --     --          on_pick = function() end       tap runs on_pick and goes back one level
+--     --          stay = true                    ...unless `stay`: it stays on the page (KOReader's menus)
 --   }
 -- Pages: "root" (the main screen), "general" (opening pill, instant exit, stable pages
 -- and the status bar), "appearance" (fonts, cover outline, rounded corners), "fonts" (the
@@ -38,7 +41,8 @@
 -- (one of them), "actions_home" (which ones the Actions chip of Home shows, and in
 -- what order) and "actions_center" (the Action center: its switch, off by default, and
 -- which ones it shows), with "center_action:<id>" (shown on Home, shown in documents).
--- Everything stays inside this window; no KOReader menus.
+-- "koreader_menus" lists the tabs of KOReader's menu and "kor:..." are their pages, drawn
+-- from KOReader's own rows (ui/koreader_pages.lua), so all its settings are here too.
 
 local Blitbuffer      = require("ffi/blitbuffer")
 local CenterContainer = require("ui/widget/container/centercontainer")
@@ -323,9 +327,9 @@ function KoboldSettings:getPageDefinition(page_id)
                 },
                 { section = _("Actions") },
                 {
-                    text = _("Your actions"), icon = "zap.svg", kind = "submenu", target = "actions",
+                    text = _("Actions Manager"), icon = "zap.svg", kind = "submenu", target = "actions",
                     value = tostring(#CustomActions.list()),
-                    desc = _("The actions you made: a name, an icon and what they run. Make new ones and choose where they show."),
+                    desc = _("Your actions (a name, an icon and what they run) and where they show: Home and the Action center."),
                 },
                 { section = _("App") },
                 {
@@ -337,6 +341,10 @@ function KoboldSettings:getPageDefinition(page_id)
                     callback = function() self:exitKobold() end,
                 },
                 { section = _("Other") },
+                {
+                    text = _("KOReader Settings"), icon = { "koreader.svg", "tool-case.svg", "settings-2.svg" },
+                    kind = "submenu", target = "koreader_menus",
+                },
                 {
                     text = _("Advanced settings"), icon = "settings-2.svg", kind = "submenu", target = "advanced",
                 },
@@ -479,14 +487,41 @@ function KoboldSettings:getPageDefinition(page_id)
         }
     end
 
-    -- Your actions: the library. Every action exists once, here; the places
-    -- that show them (Home today) only pick from this list.
+    -- Actions Manager: the way in to your actions and to the places that show
+    -- them (Home today, the Action center).
     if page_id == "actions" then
+        local list = CustomActions.list()
+        return {
+            title = _("Actions Manager"),
+            items = {
+                {
+                    text = _("Your Actions"), icon = "zap.svg", kind = "submenu", target = "actions_list",
+                    value = tostring(#list),
+                    desc = _("The actions you made: a name, an icon and what they run. Make new ones, change or delete them."),
+                },
+                { section = _("Show in") },
+                {
+                    text = _("Home (Chip)"), icon = "house.svg", kind = "submenu", target = "actions_home",
+                    value = string.format(_("%d of %d"), CustomActions.shownCount("actions"), #list),
+                    desc = _("Which actions the Actions chip of Home shows, and in what order."),
+                },
+                {
+                    text = _("Action center"), icon = "grid.svg", kind = "submenu", target = "actions_center",
+                    value = (KoboldPrefs.get("action_center") == true)
+                        and string.format(_("%d of %d"), CustomActions.shownCount("center"), #list) or _("Off"),
+                    desc = _("A first tab in KOReader's menu, on Home and in books, with the book you are reading and your actions."),
+                },
+            },
+        }
+    end
+
+    -- Your Actions: the library. Every action exists once, here; the places
+    -- that show them only pick from this list.
+    if page_id == "actions_list" then
         local Flow = require("kobold.ui.action_flow")
         local changed = function() KoboldPrefs.touch(); self:refresh() end
         local list = CustomActions.list()
         local items = {}
-        if #list > 0 then items[#items + 1] = { section = _("Your actions") } end
         for _i, c in ipairs(list) do
             items[#items + 1] = {
                 text = c.name, icon = actionRowIcon(c), kind = "submenu", target = "action:" .. c.id,
@@ -501,29 +536,20 @@ function KoboldSettings:getPageDefinition(page_id)
             desc = _("Pick what it runs (a KOReader action or a plugin), then give it a name and an icon. It shows on Home right away."),
             callback = function() Flow.add(changed) end,
         }
-        items[#items + 1] = { section = _("Show in") }
-        items[#items + 1] = {
-            text = _("Home (Chip)"), icon = "house.svg", kind = "submenu", target = "actions_home",
-            value = string.format(_("%d of %d"), CustomActions.shownCount("actions"), #list),
-            desc = _("Which actions the Actions chip of Home shows, and in what order."),
-        }
-        items[#items + 1] = {
-            text = _("Action center"), icon = "grid.svg", kind = "submenu", target = "actions_center",
-            value = (KoboldPrefs.get("action_center") == true)
-                and string.format(_("%d of %d"), CustomActions.shownCount("center"), #list) or _("Off"),
-            desc = _("A first tab in KOReader's menu, on Home and in books, with the book you are reading and your actions."),
-        }
-        return { title = _("Actions"), items = items }
+        return { title = _("Your Actions"), items = items }
     end
 
     -- One action: show it on Home or not, rename it, change its icon or what it runs, delete it.
     if page_id:sub(1, 7) == "action:" then
         local Flow = require("kobold.ui.action_flow")
         local c = CustomActions.get(page_id:sub(8))
-        if not c then return { title = _("Actions"), items = {} } end
+        if not c then return { title = _("Your Actions"), items = {} } end
         local changed = function() KoboldPrefs.touch(); self:refresh() end
         return {
             title = c.name,
+            -- the action's own icon next to its name; it follows Change icon
+            -- (the page is built again after every change)
+            title_icon = actionRowIcon(c),
             items = {
                 {
                     text = _("Show in Home"), icon = "house.svg", kind = "toggle",
@@ -543,7 +569,7 @@ function KoboldSettings:getPageDefinition(page_id)
                   callback = function() Flow.changeIcon(c, changed) end },
                 {
                     text = _("Change what it runs"), icon = "settings-2.svg", kind = "action",
-                    value = (c.kind == "plugin") and _("Plugin") or _("KOReader action"),
+                    value = CustomActions.kindLabel(c),
                     desc = CustomActions.describe(c),
                     callback = function() Flow.changeTarget(c, changed) end,
                 },
@@ -630,6 +656,7 @@ function KoboldSettings:getPageDefinition(page_id)
         if not c then return { title = _("Action center"), items = {} } end
         return {
             title = c.name,
+            title_icon = actionRowIcon(c),
             items = {
                 {
                     text = _("Show in Home"), icon = "house.svg", kind = "toggle",
@@ -645,6 +672,45 @@ function KoboldSettings:getPageDefinition(page_id)
                 },
             },
         }
+    end
+
+    -- KOReader's own menus (Settings, Tools, Search, ...), one row per tab. A row opens
+    -- that tab of KOReader's menu on its own (ui/koreader_menu.lua), above this window.
+    if page_id:sub(1, 4) == "kor:" then
+        return require("kobold.ui.koreader_pages").page(self, page_id)
+    end
+    if page_id == "koreader_menus" then
+        local Menus = require("kobold.data.koreader_menu")
+        local Pages = require("kobold.ui.koreader_pages")
+        local items = {}
+        local function addRoots(roots, scope)
+            for _i, r in ipairs(roots) do
+                items[#items + 1] = {
+                    text = r.title, icon = r.icon .. ".svg", kind = "submenu",
+                    target = Pages.registerRoot(self, scope, r),
+                }
+            end
+        end
+        -- KOReader has a menu for the library and another for a book. The library's tabs:
+        -- the file browser's menu; with no file browser yet (a book is parked under
+        -- KiKome) their names only, and the file browser is made when one is opened.
+        local fm_menu = Menus.fileBrowserMenu()
+        local roots = fm_menu and Menus.roots({ fm_menu }) or {}
+        if #roots == 0 then roots = Menus.staticRoots() end
+        local reader_menu = Menus.readerMenu()
+        if reader_menu then items[#items + 1] = { section = _("Library") } end
+        addRoots(roots, "library")
+        -- the book's tabs, when a book is open (or parked): they have tabs of their own
+        -- (Typesetting, Navigation) and the others hold more settings
+        if reader_menu then
+            items[#items + 1] = { section = _("Book") }
+            addRoots(Menus.roots({ reader_menu }), "book")
+        end
+        items[#items + 1] = {
+            kind = "note",
+            text = _("These are KOReader's own menus. What you change in them is KOReader's, not KiKome's."),
+        }
+        return { title = _("KOReader Settings"), items = items }
     end
 
     -- Advanced settings: the rarely used things.
@@ -1198,29 +1264,29 @@ local function paginate(items, max_h)
     return starts
 end
 
--- A chip row: switch on the left (on / off), the name, then the up and down
--- chevrons on the right. The taps are split up by chipZones().
+-- A chip row: a grip on the left (hold the row and drag it to put it elsewhere),
+-- the name, and the switch (on / off) on the right. The taps are split up by
+-- chipZones(); the grip itself has no tap: the drag starts with a hold, anywhere
+-- on the row.
 local function chipGeometry(w)
-    local tog_w   = scale(44)
-    local arrow_w = scale(44)
-    return tog_w, arrow_w
+    local grip_w = scale(48)
+    local tog_w  = scale(56)
+    return grip_w, tog_w
 end
 
 -- Tap zones of a chip row, relative to the row's left edge.
 local function chipZones(w)
-    local tog_w, arrow_w = chipGeometry(w)
+    local grip_w, tog_w = chipGeometry(w)
     return {
-        toggle = { x = 0, w = tog_w },
-        text   = { x = tog_w, w = w - tog_w - 2 * arrow_w },
-        up     = { x = w - 2 * arrow_w, w = arrow_w },
-        down   = { x = w - arrow_w, w = arrow_w },
+        grip   = { x = 0, w = grip_w },
+        text   = { x = grip_w, w = w - grip_w - tog_w },
+        toggle = { x = w - tog_w, w = tog_w },
     }
 end
 
 local function buildChipRow(item, w)
     local row_h = rowHeight()
-    local tog_w, arrow_w = chipGeometry(w)
-    local icon_sz = scale(20)
+    local grip_w, tog_w = chipGeometry(w)
     local is_on = item.enabled
     local color = is_on and Blitbuffer.COLOR_BLACK or Blitbuffer.COLOR_DARK_GRAY
 
@@ -1229,57 +1295,54 @@ local function buildChipRow(item, w)
         face = Font:getFace("cfont", scale(24)),
         fgcolor = is_on and Blitbuffer.COLOR_BLACK or Blitbuffer.COLOR_DARK_GRAY,
     }
+    -- The grip: six dots. Black while the row is being dragged, gray otherwise.
+    local grip_sz = scale(22)
+    local grip = loadSvg("grip-vertical.svg", grip_sz,
+        item.dragging and Blitbuffer.COLOR_BLACK or Blitbuffer.COLOR_DARK_GRAY)
+    if not grip then
+        grip = TextWidget:new{
+            text = "\u{2261}", face = Font:getFace("cfont", scale(24)), bold = true,
+            fgcolor = Blitbuffer.COLOR_DARK_GRAY,
+        }
+    end
     local chev_sz = scale(18)
     local name = TextWidget:new{
         text = item.text, face = KoboldWidgets.face(18),
-        fgcolor = color, max_width = w - tog_w - 2 * arrow_w - chev_sz - scale(16),
+        fgcolor = color, max_width = w - grip_w - tog_w - chev_sz - scale(16),
         truncate_with_ellipsis = true,
     }
     -- A small, soft chevron right after the name: the chip opens its own options.
     -- (a Library tab without options of its own has no chevron)
     local chevron = (item.has_page ~= false) and loadSvg("chevron-right.svg", chev_sz, Blitbuffer.COLOR_DARK_GRAY) or nil
 
-    local function arrow(file, fallback)
-        local icon = loadSvg(file, icon_sz, Blitbuffer.COLOR_BLACK)
-        if icon then return icon end
-        return TextWidget:new{
-            text = fallback, face = Font:getFace("cfont", scale(14)), bold = true,
-            fgcolor = Blitbuffer.COLOR_BLACK,
-        }
-    end
-
     local group = OverlapGroup:new{
         dimen = Geom:new{ w = w, h = row_h },
         LeftContainer:new{
             dimen = Geom:new{ w = w, h = row_h },
             HorizontalGroup:new{
-                LeftContainer:new{ dimen = Geom:new{ w = tog_w, h = row_h }, glyph },
-                LeftContainer:new{
-                    dimen = Geom:new{ w = w - tog_w, h = row_h },
-                    HorizontalGroup:new{
-                        align = "center",
-                        name,
-                        chevron and HorizontalSpan:new{ width = scale(8) } or HorizontalSpan:new{ width = 0 },
-                        chevron or HorizontalSpan:new{ width = 0 },
-                    },
+                CenterContainer:new{ dimen = Geom:new{ w = grip_w, h = row_h }, grip },
+                HorizontalGroup:new{
+                    align = "center",
+                    name,
+                    chevron and HorizontalSpan:new{ width = scale(8) } or HorizontalSpan:new{ width = 0 },
+                    chevron or HorizontalSpan:new{ width = 0 },
                 },
             },
         },
+        -- The switch sits flush with the right edge, like the switches of other rows.
+        RightContainer:new{ dimen = Geom:new{ w = w, h = row_h }, glyph },
     }
-    -- The arrows sit in fixed slots at the right edge, so rows line up.
-    local slots = HorizontalGroup:new{}
-    local up_slot = CenterContainer:new{
-        dimen = Geom:new{ w = arrow_w, h = row_h },
-        item.can_up and arrow("chevron-up.svg", "↑") or HorizontalSpan:new{ width = icon_sz },
-    }
-    local down_slot = CenterContainer:new{
-        dimen = Geom:new{ w = arrow_w, h = row_h },
-        item.can_down and arrow("chevron-down.svg", "↓") or HorizontalSpan:new{ width = icon_sz },
-    }
-    slots[#slots + 1] = up_slot
-    slots[#slots + 1] = down_slot
-    group[#group + 1] = RightContainer:new{ dimen = Geom:new{ w = w, h = row_h }, slots }
-    return KoboldWidgets.fixed(w, row_h, group)
+    local row = KoboldWidgets.fixed(w, row_h, group)
+    if item.dragging then
+        -- The row being dragged: a light background, so it can be followed as the
+        -- rows move around it.
+        return KoboldWidgets.fixed(w, row_h, FrameContainer:new{
+            bordersize = 0, padding = 0, margin = 0,
+            background = Blitbuffer.Color8(0xE4), radius = scale(10),
+            row,
+        })
+    end
+    return row
 end
 
 -- The face of a row's label. A row of a font list is written in its own font,
@@ -1321,7 +1384,7 @@ local function buildRow(item, w)
         }
         addRight(value, value:getSize().w)
     end
-    if item.kind == "submenu" then
+    if item.kind == "submenu" or (item.kind == "action" and item.chevron) then
         local chevron = loadSvg("chevron-right.svg", chev_sz, color)
         if chevron then addRight(chevron, chev_sz, true) end
     elseif item.kind == "toggle" then
@@ -1395,6 +1458,17 @@ local function buildRow(item, w)
     if #right > 0 then
         group[#group + 1] = RightContainer:new{ dimen = Geom:new{ w = w, h = row_h }, right }
     end
+    -- A thin light gray line along the bottom of the row (KOReader's menus mark the end
+    -- of a group of rows this way).
+    if item.separator then
+        local line_h = math.max(1, scale(1))
+        local line = LineWidget:new{
+            dimen = Geom:new{ w = w, h = line_h },
+            background = Blitbuffer.COLOR_LIGHT_GRAY,
+        }
+        line.overlap_offset = { 0, row_h - line_h }
+        group[#group + 1] = line
+    end
     return KoboldWidgets.fixed(w, row_h, group)
 end
 
@@ -1461,6 +1535,7 @@ function KoboldSettings:build()
 
     local list = VerticalGroup:new{ align = "left" }
     local hits = {}
+    local chip_rows = {}   -- the chip rows of this page, to find the one a drag is over
     local cy = rows_top
     for i = first, last do
         local item = items[i]
@@ -1472,7 +1547,9 @@ function KoboldSettings:build()
             cy = cy + noteHeight(item)
         else
             if item.kind == "chip" then
+                item.dragging = self:isDragged(item)
                 list[#list + 1] = buildChipRow(item, list_w)
+                chip_rows[#chip_rows + 1] = { item = item, y = cy }
                 local z = chipZones(list_w)
                 for zone_name, zr in pairs(z) do
                     hits[#hits + 1] = {
@@ -1493,6 +1570,9 @@ function KoboldSettings:build()
         end
     end
     self.hits = hits
+    self.chip_rows = chip_rows
+    -- the part of the screen the rows use: what a drag redraws
+    self.list_rect = Geom:new{ x = 0, y = rows_top, w = W, h = max_h }
 
     self.bar = { w = bar_w, h = max_h, page = self.page, pages = self.pages, arrow = scale(22) }
     self.bar_rect = Geom:new{ x = margin + list_w, y = rows_top, w = bar_w + bar_gap + margin, h = max_h }
@@ -1509,9 +1589,17 @@ function KoboldSettings:build()
             or TextWidget:new{ text = "‹", face = KoboldWidgets.face(30) }
         title_group[#title_group + 1] = HorizontalSpan:new{ width = scale(12) }
     end
+    -- A page about one action shows the action's icon left of its name.
+    local title_icon = data.title_icon and loadSvg(data.title_icon, scale(32)) or nil
+    local title_room = content_w - close_sz - scale(80)
+    if title_icon then
+        title_group[#title_group + 1] = title_icon
+        title_group[#title_group + 1] = HorizontalSpan:new{ width = scale(14) }
+        title_room = title_room - scale(32) - scale(14)
+    end
     title_group[#title_group + 1] = TextWidget:new{
         text = data.title or _("Settings"), face = KoboldWidgets.face(24), bold = true,
-        max_width = content_w - close_sz - scale(80),
+        max_width = title_room,
     }
     local header = OverlapGroup:new{
         dimen = Geom:new{ w = content_w, h = header_h },
@@ -1583,18 +1671,10 @@ function KoboldSettings:activate(item, zone)
             end
             broadcastChange()
             done()
-        elseif zone == "up" and item.can_up then
-            KoboldPrefs.moveHomeTop(item.chip_id, -1)
-            broadcastChange()
-            done()
-        elseif zone == "down" and item.can_down then
-            KoboldPrefs.moveHomeTop(item.chip_id, 1)
-            broadcastChange()
-            done()
         end
     elseif item.kind == "chip" and item.source == "actions" then
-        -- Actions of a surface (Home's chip, the Action center): the switch and the arrows
-        -- change what it shows.
+        -- Actions of a surface (Home's chip, the Action center): the switch changes
+        -- what it shows (the order is changed by dragging the row).
         local surface = item.surface or "actions"
         if zone == "toggle" then
             CustomActions.setShown(surface, item.chip_id, not item.enabled)
@@ -1603,10 +1683,6 @@ function KoboldSettings:activate(item, zone)
         elseif zone == "text" and item.has_page and surface == "center" then
             self:pushView("center_action:" .. item.chip_id)
             return
-        elseif zone == "up" and item.can_up then
-            CustomActions.moveIn(surface, item.chip_id, -1)
-        elseif zone == "down" and item.can_down then
-            CustomActions.moveIn(surface, item.chip_id, 1)
         else
             return
         end
@@ -1623,12 +1699,6 @@ function KoboldSettings:activate(item, zone)
             elseif not ok and why == "max" then
                 Toast.error(string.format(_("Maximum of %d chips on. Turn one off first."), KoboldChips.MAX))
             end
-            done()
-        elseif zone == "up" and item.can_up then
-            list.move(item.chip_id, -1)
-            done()
-        elseif zone == "down" and item.can_down then
-            list.move(item.chip_id, 1)
             done()
         elseif zone == "text" then
             if not is_tab then
@@ -1650,10 +1720,163 @@ function KoboldSettings:activate(item, zone)
         done()
     elseif item.kind == "radio" then
         if item.on_pick then item.on_pick() end
-        self:popView()
+        if not item.stay then self:popView() end
     elseif item.kind == "action" then
         if item.callback then item.callback() end
     end
+end
+
+---------------------------------------------------------------------------
+-- Dragging rows to put them in order
+--
+-- Hold a row of a list that has an order (Home's views and chips, the Library's
+-- tabs, the actions of Home and of the Action center) and drag it: as the finger
+-- goes past the other rows the row takes their place, and what is dropped stays
+-- where it is. At the first or last row of a page, holding it there a moment
+-- turns the page and the row keeps going: that is how a row crosses to another page.
+---------------------------------------------------------------------------
+
+local function sameChip(a, b)
+    return a ~= nil and b ~= nil and a.chip_id == b.chip_id and a.source == b.source
+        and (a.surface or "") == (b.surface or "")
+end
+
+function KoboldSettings:isDragged(item)
+    return self.drag ~= nil and sameChip(self.drag.item, item)
+end
+
+-- One place earlier (dir -1) or later (dir 1) in the list the row belongs to.
+function KoboldSettings:moveChip(item, dir)
+    if item.source == "home_top" then
+        KoboldPrefs.moveHomeTop(item.chip_id, dir)
+    elseif item.source == "actions" then
+        CustomActions.moveIn(item.surface or "actions", item.chip_id, dir)
+        KoboldPrefs.touch()
+    else
+        local list = (item.source == "tabs") and KoboldTabs or KoboldChips
+        list.move(item.chip_id, dir)
+    end
+end
+
+-- Draws the rows again; only that part of the screen is refreshed.
+function KoboldSettings:refreshList()
+    if self.closed then return end
+    self[1] = self:build()
+    UIManager:setDirty(self, "ui", self.list_rect or self.dimen)
+end
+
+-- How long the row has to stay at the first / last row of a page for it to turn.
+local DRAG_EDGE_DELAY = 0.7
+
+-- The hold: which row is picked up.
+function KoboldSettings:dragStart(ges)
+    if self.drag then return true end
+    local item = self:itemAt(ges.pos)
+    -- a row with something to do on hold (KOReader's menus: set as default, help)
+    if item and item.on_hold then
+        item.on_hold()
+        return true
+    end
+    if not (item and item.kind == "chip") then return false end
+    if not (item.can_up or item.can_down) then return false end
+    self.drag = { item = item, last_pos = ges.pos }
+    self:refreshList()
+    return true
+end
+
+-- Waits (or stops waiting) at an edge: dir -1 is the first row of a page that has
+-- one before it, 1 the last row of a page that has one after it, 0 neither. When the
+-- row stays there for DRAG_EDGE_DELAY, the page turns.
+function KoboldSettings:dragWatchEdge(dir)
+    local drag = self.drag
+    if not drag or drag.edge == dir then return end
+    if drag.timer then
+        UIManager:unschedule(drag.timer)
+        drag.timer = nil
+    end
+    drag.edge = dir
+    if dir == 0 then return end
+    local tick
+    tick = function()
+        if self.closed or self.drag ~= drag or drag.timer ~= tick then return end
+        drag.timer = nil
+        drag.edge = nil   -- after the turn, if it is still at an edge, it waits again
+        self:dragTurnPage(dir)
+    end
+    drag.timer = tick
+    UIManager:scheduleIn(DRAG_EDGE_DELAY, tick)
+end
+
+-- The row crosses to the neighbouring page (one place earlier / later in the list),
+-- and then goes to the row that is under the finger, on that page.
+function KoboldSettings:dragTurnPage(dir)
+    local drag = self.drag
+    if not drag then return end
+    local target = (self.page or 1) + dir
+    if target < 1 or target > (self.pages or 1) then return end
+    self:moveChip(drag.item, dir)
+    drag.moved = true
+    self.page = target
+    self:refreshList()
+    if drag.last_pos then self:dragTo(drag.last_pos.y) end
+end
+
+-- Takes the row to the place at height y (among the rows of this page).
+function KoboldSettings:dragTo(y)
+    local drag = self.drag
+    if not drag then return end
+    local rows = self.chip_rows or {}
+    local from
+    for i, r in ipairs(rows) do
+        if sameChip(r.item, drag.item) then from = i break end
+    end
+    if not from or #rows == 0 then return end
+    local to = 1
+    for i, r in ipairs(rows) do
+        if y >= r.y then to = i end
+    end
+    if to ~= from then
+        local dir = (to > from) and 1 or -1
+        for _i = 1, math.abs(to - from) do self:moveChip(drag.item, dir) end
+        drag.moved = true
+        self:refreshList()
+    end
+    local edge = 0
+    if to == 1 and (self.page or 1) > 1 then
+        edge = -1
+    elseif to == #rows and (self.page or 1) < (self.pages or 1) then
+        edge = 1
+    end
+    self:dragWatchEdge(edge)
+end
+
+-- The finger moves: the row goes to the place under it.
+function KoboldSettings:dragMove(ges)
+    local drag = self.drag
+    if not drag then return false end
+    drag.last_pos = ges.pos
+    self:dragTo(ges.pos.y)
+    return true
+end
+
+-- The finger is lifted: the row stays where it is.
+function KoboldSettings:dragEnd()
+    local drag = self.drag
+    if not drag then return false end
+    if drag.timer then
+        UIManager:unschedule(drag.timer)
+        drag.timer = nil
+    end
+    self.drag = nil
+    if drag.moved and drag.item.source == "home_top" then broadcastChange() end
+    self:refreshList()
+    return true
+end
+
+-- "Menu search" in KOReader's menus sends this event, which only KOReader's own menu
+-- window listens to; here it opens the search of the pages of KOReader's menus.
+function KoboldSettings:onShowMenuSearch()
+    return require("kobold.ui.koreader_pages").search(self)
 end
 
 function KoboldSettings:itemAt(pos)
@@ -1684,6 +1907,13 @@ function KoboldSettings:init()
 
     -- One tap zone for the whole screen; the handler finds the button or row.
     KoboldTaps.add(self, "KoboldSettingsTap", 0, 0, W, H, function(ges)
+        -- A drag whose release never came: this tap only lets the row go.
+        if self.drag then
+            if self.drag.timer then UIManager:unschedule(self.drag.timer) end
+            self.drag = nil
+            self:refreshList()
+            return
+        end
         if self.back_rect and ges.pos:intersectWith(self.back_rect) then
             self:popView()
             return
@@ -1693,8 +1923,7 @@ function KoboldSettings:init()
             return
         end
         if self.pages > 1 and ges.pos:intersectWith(self.bar_rect) then
-            local page = KoboldWidgets.pageBarTarget(ges.pos.y - self.bar_rect.y, self.bar)
-            if page then self:goToPage(page) end
+            KoboldWidgets.pageBarTap(ges.pos.y - self.bar_rect.y, self.bar, function(p) self:goToPage(p) end)
             return
         end
         local item, zone = self:itemAt(ges.pos)
@@ -1702,6 +1931,13 @@ function KoboldSettings:init()
     end)
 
     self:registerTouchZones({
+        -- Hold a row and drag it (see "Dragging rows" above).
+        { id = "KoboldSettingsHold", ges = "hold", screen_zone = { ratio_x = 0, ratio_y = 0, ratio_w = 1, ratio_h = 1 },
+          handler = function(ges) return self:dragStart(ges) end },
+        { id = "KoboldSettingsHoldPan", ges = "hold_pan", screen_zone = { ratio_x = 0, ratio_y = 0, ratio_w = 1, ratio_h = 1 },
+          handler = function(ges) return self:dragMove(ges) end },
+        { id = "KoboldSettingsHoldRelease", ges = "hold_release", screen_zone = { ratio_x = 0, ratio_y = 0, ratio_w = 1, ratio_h = 1 },
+          handler = function() return self:dragEnd() end },
         -- Swipe up for the next page, down for the previous one.
         {
             id = "KoboldSettingsSwipe",

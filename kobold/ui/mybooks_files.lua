@@ -284,9 +284,17 @@ end
 -- Long-press on a folder: Kobold's own row of options (book_menu.lua): its
 -- name (a title that also opens it), Rename, Set as home and Delete Folder.
 -- `anchor` and `align` say where the menu points, as for a book. `files` (Home)
--- are the folder's books: the first one's cover is the header's picture.
+-- are the folder's books: the first one's cover is the header's picture (in
+-- the Library, the first book found inside the folder).
 function Methods:showFolderMenu(dir, anchor, align, files)
     local name = dir:match("[^/]+$") or dir
+    -- The cover of the header: the first of the folder's books (Home hands them
+    -- over); in the Library it is the one its row shows (folderInfo).
+    local cover = files and files[1]
+    if not cover and self.folderInfo then
+        local ok, info = pcall(self.folderInfo, self, dir)
+        if ok and type(info) == "table" then cover = info.file end
+    end
     local items = {
         { text = name, icon = "folder", bold = true,
           action = function() self:openFolder(dir) end },
@@ -303,7 +311,7 @@ function Methods:showFolderMenu(dir, anchor, align, files)
         -- the header of the sheet: the folder's tile (or, where the folder is a
         -- stack of covers, as on Home, its first cover), its name and how many
         -- items it holds
-        header = { kind = "folder", path = dir, file = files and files[1] },
+        header = { kind = "folder", path = dir, file = cover },
     }
 end
 

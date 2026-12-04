@@ -32,6 +32,8 @@ local KoboldReader    = require("kobold.ui.reader")
 local KoboldTaps      = require("kobold.ui.taps")
 local KoboldWidgets   = require("kobold.ui.widgets")
 local LibraryShelf    = require("kobold.ui.library_shelf")
+local KoboldRouter    = require("kobold.ui.router")
+local _               = require("kobold.i18n")
 
 local Screen = Device.screen
 local COVER_RATIO = 1.5
@@ -204,7 +206,7 @@ function KoboldHome:paintTo(bb, x, y)
     if self.chips_sig ~= nil and Chips.signature() ~= self.chips_sig then
         self:build()
     end
-    -- The actions were changed in Settings > Your actions (or which ones Home shows).
+    -- The actions were changed in Settings > Actions Manager (or which ones Home shows).
     if self.actions_sig ~= nil and CustomActions.signature() ~= self.actions_sig then
         self:build()
     end
@@ -279,10 +281,23 @@ function KoboldHome:build()
     top_w = math.max(top_w, Screen:scaleBySize(60))
     local top_h = math.floor(top_w * COVER_RATIO)
 
+    -- All Top of Home modes share this exact height, so the shelves below never
+    -- move when switching modes. It is the same value as always.
+    local read_h       = top_h + tight_gap + caption_h
+
+    -- The row of recent books, Kindle style: a "Your Books >" header (it opens
+    -- Library) and the covers under it. The badge on each cover (the percentage
+    -- read, "Read", On hold) says how far the book is, so nothing goes under them
+    -- and the covers get that height. Header + gap + covers = read_h.
+    local hdr_text_h = TextWidget:new{ text = "Ag", face = KoboldWidgets.face(18), bold = true }:getSize().h
+    local hdr_h      = hdr_text_h + Screen:scaleBySize(2)
+    local hdr_gap    = Screen:scaleBySize(6)
+    local cov_h      = math.max(read_h - hdr_h - hdr_gap, 20)
+    local cov_w      = math.floor(cov_h / COVER_RATIO)
+
     local n_cover    = math.max(#(data.reading or {}), 4)
-    local step       = top_w + gap
-    -- A swipe moves the covers that were fully showing: 3 in portrait (as it
-    -- always was), more when more fit across.
+    local step       = cov_w + gap
+    -- A swipe moves the covers that were fully showing.
     local per_view   = math.max(1, math.floor((content_w + gap) / step))
     local page_step  = per_view * step
     local max_offset = math.max(0, n_cover * step - gap - content_w)
@@ -290,25 +305,22 @@ function KoboldHome:build()
     self.reading_pages = pages
     self.reading_page  = math.min(math.max(self.reading_page or 1, 1), pages)
     local read_offset  = math.min((self.reading_page - 1) * page_step, max_offset)
-    local read_h       = top_h + tight_gap + caption_h
 
-    -- All Top of Home modes share the exact same height (`read_h`) so the
-    -- shelves below never shift when switching modes.
     local current = data.reading and data.reading[1]
     local modes = self:activeTopModes()
     self.top_index = math.min(math.max(self.top_index or 1, 1), #modes)
     local top_mode = modes[self.top_index]
     local clock_mode = top_mode == "clock"
     local card_mode = top_mode == "current" and current and current.file
+    -- The marks of the Top of Home modes (one per mode) sit inside the top of
+    -- Home, at its top right corner; the status bar has nothing of them. With
+    -- a single mode there are none and nothing is left free for them.
+    self._kobold_top_dots = nil
+    local pager, pager_w, pager_h
     if #modes > 1 then
-        self._kobold_top_dots = {
-            count = #modes,
-            current = self.top_index,
-            on_select = function(idx) self:setTopIndex(idx) end,
-            on_swipe = function(dir) self:setTopIndex((self.top_index or 1) + dir) end,
-        }
-    else
-        self._kobold_top_dots = nil
+        pager = KoboldWidgets.topPager(#modes, self.top_index)
+        local ps = pager:getSize()
+        pager_w, pager_h = ps.w, ps.h
     end
 
     local y_read  = margin_top + status_h + status_gap
@@ -339,6 +351,9 @@ function KoboldHome:build()
         top_w = top_w, top_h = top_h, top_gap = gap,
         tight_gap = tight_gap, caption_h = caption_h,
         content_w = content_w,
+        pager_w = pager_w,
+        cov_w = cov_w, cov_h = cov_h, margin = margin,
+        hdr_h = hdr_h, hdr_gap = hdr_gap, hdr_text_h = hdr_text_h,
     }
 
     self.corners_on = Rounded.enabled()
@@ -351,7 +366,7 @@ function KoboldHome:build()
     -- The top: the row of recent books, or (Settings > Home > Top of Home) one
     -- card with the book being read, or the clock. With no book read yet, the row stays.
     self.top_sig = KoboldPrefs.homeTopSignature()
-    self.card_hits, self.card_file = nil, nil
+    self.card_hits, self.card_file, self.card_first_row = nil, nil, nil
     -- Whatever the clock card had (and its minute tick) goes: it is made again below if it is on.
     self:cancelClock()
     self.clock_holder, self.clock_args, self.clock_sig, self.clock_hits = nil, nil, nil, nil
@@ -364,6 +379,19 @@ function KoboldHome:build()
         top_widget = self:buildCurrentCard(current, L)
     else
         top_widget = self:buildReadingSection(data.reading, L)
+    end
+    -- The pager is in the same place in every mode (so it does not move when
+    -- the mode changes): level with the header "Your Books" of the row of
+    -- recent books, at the top right corner.
+    local pager_y = 0
+    if pager then
+        pager_y = math.max(0, math.floor((hdr_h - pager_h) / 2))
+        pager.overlap_offset = { content_w - pager_w, pager_y }
+        top_widget = OverlapGroup:new{
+            dimen = Geom:new{ w = content_w, h = read_h },
+            top_widget,
+            pager,
+        }
     end
 
     local body = FrameContainer:new{
@@ -380,6 +408,30 @@ function KoboldHome:build()
 
     KoboldTaps.topMenu(self)
 
+    -- The pager's touch area (top right corner of the top of Home): the left
+    -- half goes to the previous mode, the right half to the next one. The
+    -- zones of the top row run under it, so they ask pagerTap() first: which
+    -- zone KOReader asks first is not something to count on.
+    local pad = Screen:scaleBySize(18)
+    local zx, zy, zw, zh, mid
+    if pager then
+        zx = margin + content_w - pager_w - pad
+        zw = pager_w + pad + math.floor(margin / 2)
+        zy = y_read + math.max(0, pager_y - Screen:scaleBySize(14))
+        zh = pager_h + Screen:scaleBySize(28)
+        mid = zx + math.floor(zw / 2)
+    end
+    local function inPager(ges)
+        if not (pager and ges and ges.pos) then return false end
+        local p = ges.pos
+        return p.x >= zx and p.x < zx + zw and p.y >= zy and p.y < zy + zh
+    end
+    local function pagerTap(ges)
+        if not inPager(ges) then return false end
+        self:setTopIndex((self.top_index or 1) + (ges.pos.x < mid and -1 or 1))
+        return true
+    end
+
     if clock_mode then
         -- Only the controls row responds to touch (play pill, annotations, edit);
         -- the quote box itself does nothing.
@@ -390,7 +442,10 @@ function KoboldHome:build()
                 if self.onKoboldReturn then self:onKoboldReturn() end
             end, nil, start_view)
         end
+        -- the "Your Books" zone of the row of recent books does not stay here
+        KoboldTaps.add(self, "KoboldTopHeader", 0, 0, 0, 0, function() end)
         KoboldTaps.add(self, "KoboldTopRow", margin, y_read, content_w, read_h, function(ges)
+            if pagerTap(ges) then return end
             local h, pos = self.clock_hits, ges.pos
             if not (h and self.clock_file) then return end
             if pos:intersectWith(h.annot) then
@@ -402,6 +457,7 @@ function KoboldHome:build()
             end
         end)
         KoboldTaps.hold(self, "KoboldTopRowHold", margin, y_read, content_w, read_h, function(ges)
+            if inPager(ges) then return end
             local h, pos = self.clock_hits, ges.pos
             if not (h and self.clock_file) then return end
             if pos:intersectWith(h.read) or pos:intersectWith(h.annot) or pos:intersectWith(h.edit) then
@@ -416,7 +472,9 @@ function KoboldHome:build()
                 if self.onKoboldReturn then self:onKoboldReturn() end
             end, nil, start_view)
         end
+        KoboldTaps.add(self, "KoboldTopHeader", 0, 0, 0, 0, function() end)
         KoboldTaps.add(self, "KoboldTopRow", margin, y_read, content_w, read_h, function(ges)
+            if pagerTap(ges) then return end
             local h, pos = self.card_hits, ges.pos
             if not (h and self.card_file) then return end
             if pos:intersectWith(h.annot) then
@@ -429,31 +487,53 @@ function KoboldHome:build()
                 openDetails()
             end
         end)
-        KoboldTaps.hold(self, "KoboldTopRowHold", margin, y_read, content_w, read_h, function()
+        KoboldTaps.hold(self, "KoboldTopRowHold", margin, y_read, content_w, read_h, function(ges)
+            if inPager(ges) then return end
             if self.card_file then openDetails() end
         end)
     else
-        self.reading_rect = Geom:new{ x = margin, y = y_read, w = content_w, h = read_h }
+        self.reading_rect = Geom:new{ x = 0, y = y_read, w = content_w + 2 * margin, h = read_h }
         local function coverAt(ges)
             local rel = ges.pos.x - margin + read_offset
             local i = math.floor(rel / step) + 1
             local inside = rel - (i - 1) * step
             local item = data.reading and data.reading[i]
-            if item and item.file and inside <= top_w then
+            if item and item.file and inside <= cov_w then
                 return item, margin + (i - 1) * step - read_offset
             end
         end
-        KoboldTaps.add(self, "KoboldTopRow", margin, y_read, content_w, top_h, function(ges)
+        -- "Your Books >" opens Library. Only the words and the arrow are the
+        -- button (a little wider than they are, for the finger): the rest of
+        -- the header's row is empty.
+        local y_cov = y_read + hdr_h + hdr_gap
+        local hit_w = math.min((self.hdr_w or 0) + Screen:scaleBySize(24), content_w)
+        KoboldTaps.add(self, "KoboldTopHeader", margin, y_read, hit_w, hdr_h + hdr_gap, function()
+            KoboldRouter.show("books", self)
+        end)
+        -- (the row runs from edge to edge of the screen: the covers are cut there)
+        KoboldTaps.add(self, "KoboldTopRow", 0, y_cov, content_w + 2 * margin, cov_h, function(ges)
+            if pagerTap(ges) then return end
             local item = coverAt(ges)
             if item then KoboldReader.tapOpen(self, item.file) end
         end)
-        KoboldTaps.hold(self, "KoboldTopRowHold", margin, y_read, content_w, top_h, function(ges)
+        KoboldTaps.hold(self, "KoboldTopRowHold", 0, y_cov, content_w + 2 * margin, cov_h, function(ges)
+            if inPager(ges) then return end
             local item = coverAt(ges)
             if not item then return end
             require("kobold.ui.book_details").show(item.file, self, function()
                 if self.onKoboldReturn then self:onKoboldReturn() end
             end)
         end)
+    end
+
+    -- Its own zone too (registered last, so asked first when KOReader asks
+    -- the newest first); at the first / last mode nothing happens.
+    if pager then
+        KoboldTaps.add(self, "KoboldTopPagerTap", zx, zy, zw, zh, function(ges)
+            pagerTap(ges)
+        end)
+    else
+        KoboldTaps.add(self, "KoboldTopPagerTap", 0, 0, 0, 0, function() end)
     end
 
     self[1] = FrameContainer:new{
@@ -543,14 +623,15 @@ function KoboldHome:buildCurrentCard(item, L)
     local card_pages = tonumber(info.pages) or tonumber(item.pages)
     local ok_p, shown = pcall(function() return require("kobold.data.stable_pages").shown(item.file) end)
     if ok_p and tonumber(shown) then card_pages = tonumber(shown) end
-    local card, hits = require("kobold.ui.home_current").build{
+    local card, hits, first_row = require("kobold.ui.home_current").build{
         file = item.file, x = L.x, y = L.y, w = L.content_w, h = L.read_h,
         title = (not meta.pending and meta.title) or self:titleOf(item),
         authors = meta.authors, series = meta.series, series_index = meta.series_index,
         pct = pct, done = done, onhold = onhold,
         pages = card_pages, minutes_left = minutes, left_text = left_text,
+        pager_w = L.pager_w,
     }
-    self.card_file, self.card_hits = item.file, hits
+    self.card_file, self.card_hits, self.card_first_row = item.file, hits, first_row
     return card
 end
 
@@ -567,8 +648,10 @@ function KoboldHome:buildClockCard(item, L)
         book_title = (not meta.pending and meta.title) or self:titleOf(item)
     end
     self.clock_file = file
-    self.clock_args = { x = L.x, y = L.y, w = L.content_w, h = L.read_h, file = file, book_title = book_title }
-    local args = { w = L.content_w, h = L.read_h, now = os.time(), file = file, book_title = book_title }
+    self.clock_args = { x = L.x, y = L.y, w = L.content_w, h = L.read_h, file = file, book_title = book_title,
+        pager_w = L.pager_w }
+    local args = { w = L.content_w, h = L.read_h, now = os.time(), file = file, book_title = book_title,
+        pager_w = L.pager_w }
     local card, rel_hits = require("kobold.ui.home_clock").build(args)
     self:setClockHits(rel_hits)
     self.clock_holder = KoboldWidgets.fixed(L.content_w, L.read_h, card)
@@ -604,7 +687,7 @@ function KoboldHome:refreshClockCard()
     local a = self.clock_args
     local now = os.time()
     local ok, card, rel_hits = pcall(require("kobold.ui.home_clock").build,
-        { w = a.w, h = a.h, now = now, file = a.file, book_title = a.book_title })
+        { w = a.w, h = a.h, now = now, file = a.file, book_title = a.book_title, pager_w = a.pager_w })
     if not ok or not card then return false end
     local old = self.clock_holder[1]
     self.clock_holder[1] = card
@@ -679,11 +762,11 @@ function KoboldHome:buildReadingSection(reading, L)
     local cells, rounded = {}, {}
     for i = 1, L.n_cover do
         local item = reading[i]
-        local sw, sh = KoboldWidgets.coverBox(item and item.file, L.top_w, L.top_h)
-        sw = math.min(sw or L.top_w, L.top_w)
-        sh = math.min(sh or L.top_h, L.top_h)
+        local sw, sh = KoboldWidgets.coverBox(item and item.file, L.cov_w, L.cov_h)
+        sw = math.min(sw or L.cov_w, L.cov_w)
+        sh = math.min(sh or L.cov_h, L.cov_h)
         rounded[#rounded + 1] = {
-            x = (i - 1) * (L.top_w + L.top_gap), y = L.top_h - sh, w = sw, h = sh,
+            x = L.margin + (i - 1) * (L.cov_w + L.top_gap), y = L.cov_h - sh, w = sw, h = sh,
         }
         -- The badge in the cover's corner: the percentage read, or "Read".
         local badge
@@ -691,41 +774,67 @@ function KoboldHome:buildReadingSection(reading, L)
             local pct, done, onhold = readState(item)
             badge = CoverBadge.make(pct, done, onhold)
         end
-        cells[i] = VerticalGroup:new{
-            align = "left",
-            OverlapGroup:new{
-                dimen = Geom:new{ w = L.top_w, h = L.top_h },
-                VerticalGroup:new{
-                    align = "left",
-                    VerticalSpan:new{ width = L.top_h - sh },
-                    KoboldWidgets.makeCover(item and item.file, L.top_w, L.top_h, { outline = true }),
-                },
-                CoverBadge.Overlay:new{
-                    w = L.top_w, h = L.top_h,
-                    rect = { x = 0, y = L.top_h - sh, w = sw, h = sh },
-                    badge = badge,
-                    path = item and item.file,
-                },
+        cells[i] = OverlapGroup:new{
+            dimen = Geom:new{ w = L.cov_w, h = L.cov_h },
+            VerticalGroup:new{
+                align = "left",
+                VerticalSpan:new{ width = L.cov_h - sh },
+                KoboldWidgets.makeCover(item and item.file, L.cov_w, L.cov_h, { outline = true }),
             },
-            VerticalSpan:new{ width = L.tight_gap },
-            -- The book's title, centred under the cover, cut with "..." when it
-            -- is wider than the cover.
-            LeftContainer:new{
-                dimen = Geom:new{ w = L.top_w, h = L.caption_h },
-                CenterContainer:new{
-                    dimen = Geom:new{ w = sw, h = L.caption_h },
-                    TextWidget:new{ text = self:titleOf(item), face = KoboldWidgets.face(16), max_width = sw },
-                },
+            CoverBadge.Overlay:new{
+                w = L.cov_w, h = L.cov_h,
+                rect = { x = 0, y = L.cov_h - sh, w = sw, h = sh },
+                badge = badge,
+                path = item and item.file,
             },
         }
     end
-    return ClipRow:new{
-        width = L.content_w, height = L.read_h,
+    -- The row runs from the left edge of the screen to the right one: the cover that
+    -- is cut at the end reaches the edge on the right, and when the row has been
+    -- scrolled, a bit of the previous book shows cut at the edge on the left.
+    -- Its content starts with a space the size of the margin, so the first cover
+    -- still sits where it always did.
+    local row = ClipRow:new{
+        width = L.content_w + 2 * L.margin, height = L.cov_h,
         offset = L.read_offset,
         rounded = Rounded.enabled() and rounded or nil,
         radius = Screen:scaleBySize(10),
         outline = KoboldWidgets.outlineWidth(),
-        child = spacedRow(cells, L.top_gap),
+        child = HorizontalGroup:new{
+            align = "top",
+            HorizontalSpan:new{ width = L.margin },
+            spacedRow(cells, L.top_gap),
+        },
+    }
+    -- back out to the edge of the screen, under the header
+    row.overlap_offset = { -L.margin, L.hdr_h + L.hdr_gap }
+
+    -- "Your Books >" on the left; the right of the row is left empty.
+    local title = TextWidget:new{ text = _("Your Books"), face = KoboldWidgets.face(18), bold = true }
+    local chev_size = math.floor(L.hdr_text_h * 0.9)
+    local ok, chev = pcall(function()
+        return require("kobold.ui.option_sheet").iconWidget("chevron-right", chev_size, Blitbuffer.COLOR_BLACK)
+    end)
+    if not (ok and chev) then
+        chev = TextWidget:new{ text = "›", face = KoboldWidgets.face(18), bold = true }
+        chev_size = chev:getSize().w
+    end
+    self.hdr_w = title:getSize().w + Screen:scaleBySize(2) + chev_size
+    local header = LeftContainer:new{
+        dimen = Geom:new{ w = L.content_w, h = L.hdr_h },
+        HorizontalGroup:new{
+            align = "center",
+            title,
+            HorizontalSpan:new{ width = Screen:scaleBySize(2) },
+            chev,
+        },
+    }
+
+    -- Header + covers fill the top exactly (read_h), like the other modes.
+    return OverlapGroup:new{
+        dimen = Geom:new{ w = L.content_w, h = L.read_h },
+        header,
+        row,
     }
 end
 
@@ -771,14 +880,21 @@ function KoboldHome:onSwipeShelf(_, ges)
         and ges.pos:intersectWith(chips) and self.library_shelf:swipeChips(ges.direction) then
         return true
     end
-    if ges.direction == "west" then
-        self.library_shelf:nextPage()
-    elseif ges.direction == "east" then
-        self.library_shelf:prevPage()
-    else
-        return false
+    -- Like scrolling: swipe up for the next page, down for the previous one
+    -- (the side bar of the shelf shows where you are). Sideways swipes do not
+    -- turn pages, and neither does a swipe that starts on the chips or the
+    -- Back row: those are left to whatever else answers them.
+    local body = self.library_shelf:bodyRect()
+    if body and ges.pos:intersectWith(body) then
+        if ges.direction == "north" then
+            self.library_shelf:nextPage()
+            return true
+        elseif ges.direction == "south" then
+            self.library_shelf:prevPage()
+            return true
+        end
     end
-    return true
+    return false
 end
 
 -- The Back key (or gesture): one step back, not out of KiKome. In selection

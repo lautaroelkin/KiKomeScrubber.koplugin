@@ -448,8 +448,7 @@ function KoboldBookPicker:onTapPicker(_, ges)
         end
     end
     if pos:intersectWith(self.bar_rect) then
-        local page = KoboldWidgets.pageBarTarget(pos.y - self.bar_rect.y, self.bar)
-        if page then self:goToPage(page) end
+        KoboldWidgets.pageBarTap(pos.y - self.bar_rect.y, self.bar, function(p) self:goToPage(p) end)
     elseif pos:intersectWith(self.cancel_rect) then
         self:onClose()
     elseif pos:intersectWith(self.add_rect) and next(self.selected) then

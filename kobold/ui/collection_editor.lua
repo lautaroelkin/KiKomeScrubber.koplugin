@@ -742,8 +742,7 @@ function Editor:onTapEditor(_ev, ges)
         return true
     end
     if inside(self.bar_rect, pos) then
-        local page = KoboldWidgets.pageBarTarget(pos.y - self.y_list, self.bar)
-        if page then self:goToPage(page) end
+        KoboldWidgets.pageBarTap(pos.y - self.y_list, self.bar, function(p) self:goToPage(p) end)
         return true
     end
     for _i, hit in ipairs(self.row_hits or {}) do

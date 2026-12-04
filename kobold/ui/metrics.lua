@@ -50,19 +50,36 @@ KoboldMetrics.MIN_ROWS = MIN_ROWS
 --   extra_h   height of what sits under each cover (caption, buttons...), px
 --   fixed_h   height each row takes besides its cover (shelf board...), px
 --   min_rows  rows that must fit (default MIN_ROWS)
+--   target_w  cover width (px) to aim for when it is bigger than TARGET_DP
+--             (see portraitCoverW); optional
 -- Covers aim for TARGET_DP wide. When the screen is short (landscape), two
 -- rows of those covers would not fit, so the covers get as small as two rows
 -- need and more of them fit across. Big screens get more columns because
 -- they have more width.
-function KoboldMetrics.gridCols(content_w, gap_x, avail_h, gap_y, extra_h, fixed_h, min_rows)
+function KoboldMetrics.gridCols(content_w, gap_x, avail_h, gap_y, extra_h, fixed_h, min_rows, target_w)
     gap_y, extra_h, fixed_h = gap_y or 0, extra_h or 0, fixed_h or 0
     local rows = math.max(1, min_rows or MIN_ROWS)
     local cover_h = math.floor((avail_h - (rows - 1) * gap_y) / rows) - extra_h - fixed_h
     local fit_w = math.floor(cover_h / COVER_RATIO)
-    local w = math.min(Screen:scaleBySize(TARGET_DP), fit_w)
+    local w = math.min(math.max(Screen:scaleBySize(TARGET_DP), target_w or 0), fit_w)
     w = math.max(w, Screen:scaleBySize(MIN_DP))
     local cols = math.floor((content_w + gap_x) / (w + gap_x))
     return math.max(MIN_COLS, cols)
+end
+
+-- Width a cover has when the screen is held upright (portrait). The target of
+-- TARGET_DP is in dp, so on a wide screen (landscape) it would fit many more
+-- covers across, each one small. Asking for at least the portrait width keeps
+-- a cover the same size whichever way the screen is held; landscape then gets
+-- a few more columns, not twice as many.
+--   side   width of the margins, both sides together (px)
+--   gap_x  gap between covers (px)
+function KoboldMetrics.portraitCoverW(side, gap_x)
+    local short = math.min(Screen:getWidth(), Screen:getHeight())
+    local room = short - side
+    local base = Screen:scaleBySize(TARGET_DP)
+    local cols = math.max(MIN_COLS, math.floor((room + gap_x) / (base + gap_x)))
+    return math.floor((room - (cols - 1) * gap_x) / cols)
 end
 
 -- Fitting a row to covers that came out narrower than planned -----------------

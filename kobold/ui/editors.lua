@@ -51,7 +51,9 @@ function KoboldEditors.number(opts, on_set, done)
         value = opts.value,
         value_min = opts.min,
         value_max = opts.max,
-        value_step = 1,
+        value_step = opts.step or 1,
+        unit = opts.unit,
+        precision = opts.precision,
         default_value = opts.default,
         callback = function(spin)
             on_set(spin.value)

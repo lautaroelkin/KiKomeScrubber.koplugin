@@ -421,6 +421,17 @@ function LibraryShelf:init()
     self.cap_gap    = Screen:scaleBySize(4)
     self.cap_name_h = Screen:scaleBySize(26)
     self.indicator_h = Screen:scaleBySize(30)
+    -- Side bar on the right of the books (the pages read like one scrolling
+    -- list: swipe up / down, or touch the bar and slide). The books and the
+    -- boards get body_w; the chips and the Back row keep the whole width.
+    self.bar_w       = Screen:scaleBySize(28)
+    self.bar_gap     = Screen:scaleBySize(10)
+    self.bar_inset   = Screen:scaleBySize(20)
+    self.bar_arrow   = Screen:scaleBySize(24)
+    -- the bar and the buttons at the end of the chips go a little into the
+    -- right margin of the screen
+    self.bar_shift   = Screen:scaleBySize(10)
+    self.body_w      = self.width - self.bar_gap - self.bar_w
 
     self.groups_cache = {}
     self.stamps       = nil
@@ -1002,6 +1013,16 @@ function LibraryShelf:setKind(id)
     self:rebuild()
 end
 
+-- "Clear all" of the Sort & Filter sheet: no status, type, language, sort or
+-- A-Z / Z-A for the open chip; one rebuild for all of it.
+function LibraryShelf:clearSortAndFilters()
+    local key = self:locKey()
+    self.statuses[key], self.kinds[key], self.langs[key] = nil, nil, nil
+    self.views[key], self.alphas[key] = nil, nil
+    self.page = 1
+    self:rebuild()
+end
+
 function LibraryShelf:setStatus(id)
     self.statuses[self:locKey()] = id  -- nil (the chosen one tapped again): every book
     self.page = 1
@@ -1061,6 +1082,7 @@ function LibraryShelf:openLayoutMenu(_anchor)
         return
     end
     ViewSheet.show{
+        on_clear = function() self:clearSortAndFilters() end,
         layout = {
             selected = layoutFor(self:layoutKey()),
             on_pick = function(id)
@@ -1092,6 +1114,60 @@ function LibraryShelf:prevPage()
         self.page = self.page - 1
         self:rebuild()
     end
+end
+
+function LibraryShelf:goToPage(page)
+    page = math.max(1, math.min(self.total_pages or 1, page))
+    if page == self.page then return end
+    self.page = page
+    self:rebuild()
+end
+
+-- ── Side bar ───────────────────────────────────────────────────────────────
+-- Size of the bar, for KoboldWidgets.pageBar / pageBarTarget. It is a little
+-- shorter than the books' area, centred on it (only its look: the pages are
+-- the same).
+function LibraryShelf:barOpts()
+    return {
+        w = self.bar_w, h = self.bar_h or self.bar_w * 4,
+        page = self.page or 1, pages = self.total_pages or 1, arrow = self.bar_arrow,
+    }
+end
+
+function LibraryShelf:buildBar(avail)
+    self.bar_h = math.max(avail - 2 * self.bar_inset, 4 * self.bar_arrow)
+    return VerticalGroup:new{
+        align = "left",
+        VerticalSpan:new{ width = self.bar_inset },
+        KoboldWidgets.pageBar(self:barOpts()),
+    }
+end
+
+-- Where the bar's top edge is on screen (nil before the first draw).
+function LibraryShelf:barTop()
+    if not self.dimen then return nil end
+    return self.dimen.y + self.grid_y + self.bar_inset
+end
+
+-- The strip a finger can touch to use the bar, in screen coordinates (a bit
+-- wider than the bar itself, into the gap on its left).
+function LibraryShelf:barRect()
+    if not self.dimen then return nil end
+    local x = self.dimen.x + self.body_w + math.floor(self.bar_gap / 2)
+    return Geom:new{
+        x = x, y = self.dimen.y + self.grid_y,
+        w = self.dimen.x + self.width + self.bar_shift - x, h = self.height - self.grid_y,
+    }
+end
+
+-- The area the books are in (below the chips and the Back row), in screen
+-- coordinates: a vertical swipe there turns the page.
+function LibraryShelf:bodyRect()
+    if not self.dimen then return nil end
+    return Geom:new{
+        x = self.dimen.x, y = self.dimen.y + self.grid_y,
+        w = self.width, h = self.height - self.grid_y,
+    }
 end
 
 -- ── Widgets ────────────────────────────────────────────────────────────────
@@ -1146,26 +1222,7 @@ function LibraryShelf:buildChipBar()
     self.chip_nav = {}
     local gap = self.chip_gap
 
-    -- The room of the page indicator ("2|5", the pages of the open chip) is
-    -- ALWAYS kept, shown or not, so which chips fit does not change with how
-    -- many pages the chip you are on has: a chip used to appear or vanish as
-    -- the indicator came and went. It is sized for "88|88".
-    local face = KoboldWidgets.secondaryFace(14)
-    local sample = TextWidget:new{ text = "88|88", face = face }
-    local reserve_w = sample:getSize().w + U(8)
-    sample:free()
-    local page_tag, tag_w = nil, 0
-    local page_w = reserve_w
-    if (self.total_pages or 1) > 1 then
-        page_tag = TextWidget:new{
-            text = (self.page or 1) .. "|" .. self.total_pages,
-            face = face,
-            fgcolor = KoboldWidgets.subtitleColor(),
-        }
-        tag_w = page_tag:getSize().w + U(8)
-        page_w = math.max(reserve_w, tag_w)   -- (more than 99 pages: it needs more)
-    end
-    local right_w = adjust.width + page_w
+    local right_w = adjust.width
     local avail = self.width - right_w - gap
 
     local function build(size)
@@ -1179,14 +1236,9 @@ function LibraryShelf:buildChipBar()
     end
 
     local function finish(row, used)
-        -- the page indicator and action buttons sit at the right edge
-        -- (what is drawn: the room kept for the indicator is empty without it)
-        local fill = math.max(gap, self.width - used - adjust.width - tag_w)
+        -- the action buttons sit at the right edge
+        local fill = math.max(gap, self.width + self.bar_shift - used - adjust.width)
         row[#row + 1] = HorizontalSpan:new{ width = fill }
-        if page_tag then
-            row[#row + 1] = page_tag
-            row[#row + 1] = HorizontalSpan:new{ width = U(8) }
-        end
         for _i, b in ipairs(adjust.buttons) do row[#row + 1] = b.widget end
     end
 
@@ -1614,21 +1666,21 @@ function LibraryShelf:shelfMetrics(scale)
     -- 6" e-reader, more on a wide screen or in landscape.
     local nb, nc = self.cols_book or 4, self.cols_card or 3
     local base_gap = self.gap
-    local wb = math.floor((self.width - base_gap * (nb - 1)) / nb)
+    local wb = math.floor((self.body_w - base_gap * (nb - 1)) / nb)
     local bw = math.floor(wb * scale)
     local gap = base_gap
     if scale < 1 then
         -- The covers got smaller: work the columns out again from their real
         -- width, so another one fits across when there is room for it, instead
         -- of the width they freed turning into wide gaps between the books.
-        local fit = KoboldMetrics.fitRow(self.width, base_gap, bw, nb)
+        local fit = KoboldMetrics.fitRow(self.body_w, base_gap, bw, nb)
         if fit > nb then
             nb = fit
             nc = math.max(2, math.floor(nb * 3 / 4))
         end
-        gap = math.floor((self.width - nb * bw) / (nb - 1))
+        gap = math.floor((self.body_w - nb * bw) / (nb - 1))
     end
-    local wc = math.floor((self.width - gap * (nc - 1)) / nc)
+    local wc = math.floor((self.body_w - gap * (nc - 1)) / nc)
     local book = { w = bw, h = math.floor(bw * COVER_RATIO) }
     return {
         gap = gap,
@@ -1676,11 +1728,11 @@ function LibraryShelf:fitScale(entries, avail)
         local nb = self.cols_book or 4
         if nb > 1 then
             local base_gap = self.gap
-            local wb = math.floor((self.width - base_gap * (nb - 1)) / nb)
+            local wb = math.floor((self.body_w - base_gap * (nb - 1)) / nb)
             local bw = math.floor(wb * sc)
-            local gap_now = (self.width - nb * bw) / (nb - 1)
+            local gap_now = (self.body_w - nb * bw) / (nb - 1)
             if gap_now > base_gap * 1.8 then
-                local bw_next = math.floor((self.width - base_gap * nb) / (nb + 1))
+                local bw_next = math.floor((self.body_w - base_gap * nb) / (nb + 1))
                 local sn = bw_next / wb
                 if sn >= 0.70 and sn < sc then return sn end
             end
@@ -1736,7 +1788,7 @@ function LibraryShelf:buildShelves(entries, avail)
     local rows, cur, curw = {}, nil, 0
     for _i, e in ipairs(entries) do
         local w = (e.kind == "card") and m.card.w or m.book.w
-        if not cur or curw + gap + w > self.width then
+        if not cur or curw + gap + w > self.body_w then
             cur = { items = { e } }
             rows[#rows + 1] = cur
             curw = w
@@ -1905,7 +1957,7 @@ function LibraryShelf:buildShelves(entries, avail)
         end
         rows_out[#rows_out + 1] = VerticalSpan:new{ width = top_gap }
         rows_out[#rows_out + 1] = cells
-        rows_out[#rows_out + 1] = ShelfBoard:new{ width = self.width, height = self.board_h, hidden = not boards }
+        rows_out[#rows_out + 1] = ShelfBoard:new{ width = self.body_w, height = self.board_h, hidden = not boards }
         if r.cap_h > 0 then rows_out[#rows_out + 1] = caps end
         y = y + top_gap + r.cell_h + self.board_h + r.cap_h
     end
@@ -1942,7 +1994,7 @@ function LibraryShelf:buildList(entries, avail)
     local row_h    = thumb_h + 2 * margin
     local text_gap = math.floor(thumb_h * 0.15)
     local compact  = thumb_h < min_thumb   -- the title does not get a second line
-    local text_w   = self.width - col_w - text_gap
+    local text_w   = self.body_w - col_w - text_gap
     local arrow_w  = U(36)                       -- room for the arrow on folder rows
     local card_text_w = text_w - arrow_w
     local gap      = compact and U(2) or U(4)
@@ -1952,7 +2004,7 @@ function LibraryShelf:buildList(entries, avail)
     -- A slot is one row of the page: one entry alone, or two of a kind side by side.
     local two_cols = Screen:getWidth() > Screen:getHeight()
     local col_gap  = U(24)
-    local cell_w   = two_cols and math.floor((self.width - col_gap) / 2) or self.width
+    local cell_w   = two_cols and math.floor((self.body_w - col_gap) / 2) or self.body_w
     local slots = {}
     for _i, e in ipairs(entries) do
         local last = slots[#slots]
@@ -2000,7 +2052,7 @@ function LibraryShelf:buildList(entries, avail)
         local pl = placed[r]
         local e = pl.e
         -- the width this entry has: half the page for a book in two columns
-        local cw = (two_cols and (e.kind == "book" or e.kind == "tile")) and cell_w or self.width
+        local cw = (two_cols and (e.kind == "book" or e.kind == "tile")) and cell_w or self.body_w
         local text_w = cw - col_w - text_gap
         local card_text_w = text_w - arrow_w
         local thumb, texts, thumb_box
@@ -2175,7 +2227,7 @@ function LibraryShelf:buildList(entries, avail)
             -- other and from the books that follow), the last of the page included;
             -- never between two books.
             if e.kind == "card" then
-                out[#out + 1] = Rule:new{ width = self.width, height = line_h }
+                out[#out + 1] = Rule:new{ width = self.body_w, height = line_h }
                 y_acc = y_acc + line_h
             end
         end
@@ -2197,8 +2249,8 @@ function LibraryShelf:rebuild()
 
     local chips_h  = self.chip_pad + self.chip_h + self.chip_pad
     local header_h = header and (self.chip_h + math.max(1, Screen:scaleBySize(1)) + self.chip_pad) or 0
-    -- The page indicator lives in the nav bar, so the list goes right down to
-    -- it; the small cover of the last book may overlap the last row.
+    -- The list goes right down to the nav bar (the side bar shows the page);
+    -- the small cover of the last book may overlap the last row.
     local avail    = self.height - chips_h - header_h
     self.grid_y    = chips_h + header_h
 
@@ -2234,7 +2286,7 @@ function LibraryShelf:rebuild()
         body = VerticalGroup:new{
             align = "left",
             VerticalSpan:new{ width = Screen:scaleBySize(24) },
-            TextWidget:new{ text = msg, face = KoboldWidgets.secondaryFace(16), max_width = self.width },
+            TextWidget:new{ text = msg, face = KoboldWidgets.secondaryFace(16), max_width = self.body_w },
         }
     elseif layoutFor(self:layoutKey()) == "list" then
         body = self:buildList(entries, avail)
@@ -2242,6 +2294,16 @@ function LibraryShelf:rebuild()
         body = self:buildShelves(entries, avail)
     end
     KoboldPerf.log("shelf body", t_body, "entries=%d", #entries)
+
+    -- The side bar is laid out right after the body, so the body must always be
+    -- exactly body_w wide. Without this its width is that of its widest row: with a
+    -- single book in landscape (the books go two per row, so one book is half the
+    -- width) or with the "nothing here" message (just the text's width), the bar
+    -- ended up in the middle of the screen instead of at the right edge.
+    do
+        local bsz = body:getSize()
+        body = KoboldWidgets.fixed(self.body_w, bsz.h, body)
+    end
 
     local t_chips = KoboldPerf.start()
     local chip_row, main_chips = self:buildChipBar()
@@ -2258,7 +2320,12 @@ function LibraryShelf:rebuild()
         children[#children + 1] = header
         children[#children + 1] = VerticalSpan:new{ width = self.chip_pad }
     end
-    children[#children + 1] = body
+    children[#children + 1] = HorizontalGroup:new{
+        align = "top",
+        body,
+        HorizontalSpan:new{ width = self.bar_gap + self.bar_shift },
+        self:buildBar(avail),
+    }
     self.child = VerticalGroup:new(children)
 
     KoboldPerf.log("shelf rebuild", t_all, "tab=%s", tostring(self.tab))
@@ -2652,6 +2719,28 @@ function LibraryShelf:registerTaps()
             function() self:goBack() end)
     else
         park(home, "shelf_back")
+    end
+
+    -- The side bar: the arrows turn one page, a tap on the track jumps to the
+    -- page at that height.
+    do
+        local r = self:barRect()
+        KoboldTaps.add(home, "shelf_bar", r.x, r.y, r.w, r.h, function(ges)
+            KoboldWidgets.pageBarTap(ges.pos.y - self:barTop(), self:barOpts(), function(p) self:goToPage(p) end)
+        end)
+    end
+    -- Touch the bar and slide the finger: the thumb and the page follow it.
+    -- Registered once for the screen (a shelf is made again on every rebuild,
+    -- so it asks for the current one); a page change must not restart a drag.
+    if not home._kobold_shelf_bar_drag then
+        home._kobold_shelf_bar_drag = true
+        local function shelf() return home.library_shelf end
+        KoboldWidgets.registerBarDrag(home, {
+            rect = function() local s = shelf(); return s and s:barRect() end,
+            bar  = function() local s = shelf(); return s and s:barOpts() end,
+            top  = function() local s = shelf(); return s and s:barTop() or 0 end,
+            goTo = function(page) local s = shelf(); if s then s:goToPage(page) end end,
+        })
     end
 
     -- Books and cards: rectangles worked out while building, relative to the

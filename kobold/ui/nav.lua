@@ -5,8 +5,9 @@
 -- Between the two tabs, centred on the bar line, sits a small cover of the
 -- book opened last, on a white backing that cuts the line. Tapping it opens
 -- that book. With Settings > Home > Rounded corners on, the cover and its
--- backing have rounded corners. Home leaves it out while its current book card
--- shows (Settings > Home > Top of Home), since that is the same book.
+-- backing have rounded corners (the backing concentric with the cover). Home
+-- leaves it out while its current book card shows (Settings > Home > Top of
+-- Home), since that is the same book.
 -- The selected tab uses the filled version of its icon (home-filled.svg,
 -- my-books-filled.svg). The page indicator sits on a subtle gray pill; with no
 -- mini cover it is larger and centred vertically in the bar.
@@ -96,15 +97,22 @@ local function lastBookCover(W, nav_top, bar_h)
     local pad     = Screen:scaleBySize(4)
     local cover_h = Screen:scaleBySize(68)
     local cover_w = math.floor(cover_h / 1.5)
-    local box_w, box_h = cover_w + 2 * pad, cover_h + 2 * pad
     -- A book with no cover gets a plain block: makeCover leaves the title off
     -- covers this small.
     -- Rounded corners follow the setting (Rounded.cover returns the plain
-    -- cover when it is off); the white backing is rounded the same way.
+    -- cover when it is off).
     local cover = Rounded.cover(file, cover_w, cover_h, { outline = true })
+    -- The white backing is measured on the cover as it was really drawn (a
+    -- real cover keeps its own proportions) and is rounded concentrically
+    -- with it: the cover's own radius plus the padding, so the white band
+    -- around the cover is the same width all the way round, corners included.
+    local csz = cover:getSize()
+    local box_w, box_h = csz.w + 2 * pad, csz.h + 2 * pad
+    local radius = 0
+    if Rounded.enabled() then radius = Rounded.radiusFor(csz.w, csz.h) + pad end
     local box = FrameContainer:new{
         bordersize = 0, margin = 0, padding = pad,
-        radius = Rounded.enabled() and Screen:scaleBySize(14) or 0,
+        radius = radius,
         background = Blitbuffer.COLOR_WHITE,
         cover,
     }

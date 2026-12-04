@@ -268,6 +268,28 @@ local function attributionText(title, author)
     return author
 end
 
+-- The attribution on one line: when "Title, Author" is too wide, the title is
+-- cut earlier (ending in an ellipsis) until it fits; the author stays whole.
+-- Returns the items to lay out (the same ones when it already fits, or when
+-- not even a short title would fit).
+local function oneLineAttribution(p, af)
+    local items = p._attr_items
+    local title = p.title or ""
+    if title == "" or #wrap(items, af, p.width) <= 1 then return items end
+    local chars = {}
+    for ch in title:gmatch("[%z\1-\127\194-\244][\128-\191]*") do chars[#chars + 1] = ch end
+    local function itemsFor(n)
+        local cut = (table.concat(chars, "", 1, n):gsub("%s+$", ""))
+        return tokenize(attributionText(cut .. ELLIPSIS, p.author or ""))
+    end
+    local lo, hi, best = 1, #chars - 1, nil
+    while lo <= hi do
+        local mid = math.floor((lo + hi) / 2)
+        if #wrap(itemsFor(mid), af, p.width) <= 1 then best = mid; lo = mid + 1 else hi = mid - 1 end
+    end
+    return best and itemsFor(best) or items
+end
+
 -- Lays everything out at quote font `size`. Returns a table with the lines,
 -- their metrics and the total height.
 local function layoutAt(p, size)
@@ -282,7 +304,7 @@ local function layoutAt(p, size)
         local asize = math.max(p.min_attr_size or 9, math.floor(size * (p.attr_scale or 0.6) + 0.5))
         local af = getFaces(asize, p.fonts, nil, p.line_spacing)
         res.af = af
-        res.attr_lines = wrap(p._attr_items, af, p.width)
+        res.attr_lines = wrap(p.attr_one_line and oneLineAttribution(p, af) or p._attr_items, af, p.width)
         res.gap = math.floor(qf.line_h * 0.5)
         res.h = res.h + res.gap + #res.attr_lines * af.line_h
     end
@@ -355,6 +377,8 @@ end
 -- p.size                            font size to use when p.height is nil
 -- p.min_size, p.max_size            font size range searched to fill p.height
 -- p.show_attribution                default true
+-- p.attr_one_line                   default false: keep the attribution on one line by
+--                                   cutting the title (with an ellipsis) when it is too wide
 -- p.fg, p.muted, p.accent           colours (accent: the time phrase)
 -- p.fonts                           font set from core/fonts.lua (default Noto Serif)
 -- p.emphasis                        how the time phrase is drawn: an entry of

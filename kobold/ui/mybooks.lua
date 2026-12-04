@@ -13,7 +13,11 @@
 --                     Sort & Filter (status, sort, A-Z, language)
 --   other tabs        author / series / collection / genre rows; adjust has
 --                     Grid / List and A-Z / Z-A
---   a tapped group    that group's book rows, with a back pill
+--   a tapped group    that group's book rows; the tabs give their place to a
+--                     header with a back button and the group's name
+-- Filters that are on show as black pills after a round X button that turns
+-- them all off: beside the grey pill on Files, in its place elsewhere (it goes
+-- to More). They page with a chevron or a swipe when they do not fit.
 -- A book row opens the book; its "…" opens KOReader's own book menu (status,
 -- delete, and so on), the same menu as a long-press in the file browser.
 -- A long-press on a collection or a folder opens Kobold's own row of options
@@ -50,6 +54,7 @@ local _               = require("kobold.i18n")
 local lfs             = require("libs/libkoreader-lfs")
 local Clipboard       = require("kobold.data.clipboard")
 local KoboldCovers    = require("kobold.data.covers")
+local KoboldFonts     = require("kobold.data.fonts")
 local KoboldPrefs     = require("kobold.data.prefs")
 local KoboldLibrary   = require("kobold.data.library")
 local KoboldMyBooksData = require("kobold.data.mybooks")
@@ -183,14 +188,37 @@ end
 -- the last one takes what is left over (the list always ends at the nav bar).
 function KoboldMyBooks:listRowsCount(L)
     local n = rowsPref("library_list_rows", 1, 12)
-    if n then return n end
-    local natural = math.floor(L.W * 0.25)
+    if n then return math.min(n, self:maxListRows(L)) end
+    -- (from the short side of the screen: a row is as tall held either way,
+    -- and the width of a landscape screen would make the rows far too tall)
+    local natural = math.floor(math.min(L.W, L.H) * 0.25)
     local total = L.list_h + L.line_h
     local up = math.max(1, math.ceil(total / (natural + L.line_h)))
     local n = up
     if total / up - L.line_h < natural * 0.88 then n = math.max(1, up - 1) end
     -- never outside what Settings offers for a fixed count
-    return math.max(KoboldPrefs.COVER_ROWS_MIN or 3, math.min(KoboldPrefs.COVER_ROWS_MAX or 8, n))
+    n = math.max(KoboldPrefs.COVER_ROWS_MIN or 3, math.min(KoboldPrefs.COVER_ROWS_MAX or 8, n))
+    return math.min(n, self:maxListRows(L))
+end
+
+-- The most book rows a page can hold without their text running into each
+-- other: a row has to be as tall as its lines (one-line title, series, author
+-- and reading state) plus its padding. A count chosen in Settings can ask for
+-- more than a short screen (landscape) has room for; the rows would then be
+-- squeezed and the lines would be drawn on top of one another.
+function KoboldMyBooks:maxListRows(L)
+    local function h(face, bold)
+        local t = TextWidget:new{ text = "Ag", face = face, bold = bold }
+        local th = t:getSize().h
+        t:free()
+        return th
+    end
+    local content = h(KoboldWidgets.face(17), true)                              -- title, one line
+        + h(KoboldWidgets.secondaryFace(14)) + Screen:scaleBySize(4)             -- author
+        + h(KoboldWidgets.secondaryFace(13)) + Screen:scaleBySize(2)             -- series
+        + h(KoboldWidgets.face(13)) + 2 * Screen:scaleBySize(3) + Screen:scaleBySize(5)  -- state
+    local min_row_h = content + 2 * L.row_pad
+    return math.max(1, math.floor((L.list_h + L.line_h) / (min_row_h + L.line_h)))
 end
 
 -- Rows per page of the grid (View: grid), or nil for Automatic.
@@ -231,14 +259,22 @@ function KoboldMyBooks:layoutRows()
     L.grid_status_h = TextWidget:new{ text = "Ag", face = KoboldWidgets.face(14) }:getSize().h
     L.grid_dots_h = TextWidget:new{ text = "…", face = KoboldWidgets.face(18), bold = true }:getSize().h
     L.grid_h      = L.list_h - L.grid_bottom_gap
+    -- The grid is as wide as the list rows: the side bar takes the strip on the
+    -- right (L.list_w = content width - gap - bar).
+    L.grid_w      = L.list_w
     -- Columns: as many covers as the width allows, but with the height of the
     -- tallest cell (a group card, with its name and count under the cover) in
     -- mind, so that at least two rows always fit. Portrait e-readers get 4, a
     -- big screen or landscape gets more. The same columns serve books and
     -- groups, so the grid does not jump when you change tab.
+    -- (aiming for the width a cover has held upright, so landscape does not
+    -- fit twice the columns with covers half the size)
     L.grid_cols   = KoboldMetrics.gridCols(L.content_w, L.grid_gap_x, L.grid_h, L.grid_gap_y,
-        L.grid_text_gap + L.grid_status_h + L.grid_dots_h, 0)
-    L.grid_cell_w = math.floor((L.content_w - (L.grid_cols - 1) * L.grid_gap_x) / L.grid_cols)
+        L.grid_text_gap + L.grid_status_h + L.grid_dots_h, 0, nil,
+        KoboldMetrics.portraitCoverW(L.W - L.content_w, L.grid_gap_x))
+    -- (the columns come from the whole width, so the same covers fit across as
+    -- before the bar; they are a little narrower)
+    L.grid_cell_w = math.floor((L.grid_w - (L.grid_cols - 1) * L.grid_gap_x) / L.grid_cols)
     -- Cover height, cell height, rows and cells per page for a cell with
     -- `text_h` of text under its cover (0: just the cover).
     local function gridSet(text_h)
@@ -254,6 +290,17 @@ function KoboldMyBooks:layoutRows()
             -- that makes exactly that many fit (each keeps its shape).
             rows = fixed
             cover_h = math.floor((L.grid_h - (rows - 1) * gap) / rows) - extra
+            -- Held sideways the screen is short: the same number of rows would
+            -- make the covers tiny (and the columns double to fill the width).
+            -- Use fewer rows there, as many as keep a cover at 75% of the
+            -- cell's width at least (never fewer than two).
+            if KoboldMetrics.isLandscape() then
+                local min_cover_h = math.floor(L.grid_cell_w * COVER_RATIO * 0.75)
+                while rows > 2 and cover_h < min_cover_h do
+                    rows = rows - 1
+                    cover_h = math.floor((L.grid_h - (rows - 1) * gap) / rows) - extra
+                end
+            end
         else
             -- Automatic, as on Home (LibraryShelf:fitScale): the covers shrink
             -- by up to 12% when that makes one more row fit; otherwise they
@@ -297,10 +344,10 @@ function KoboldMyBooks:layoutRows()
     for _pass = 1, 3 do
         local cw = math.floor(L.grid_books.cover_h / COVER_RATIO)
         if cw >= L.grid_cell_w * 0.92 then break end
-        local cols = math.min(max_cols, (KoboldMetrics.fitRow(L.content_w, base_gap_x, cw, L.grid_cols)))
+        local cols = math.min(max_cols, (KoboldMetrics.fitRow(L.grid_w, base_gap_x, cw, L.grid_cols)))
         if cols <= L.grid_cols then break end
         L.grid_cols   = cols
-        L.grid_cell_w = math.floor((L.content_w - (cols - 1) * base_gap_x) / cols)
+        L.grid_cell_w = math.floor((L.grid_w - (cols - 1) * base_gap_x) / cols)
         L.grid_books  = gridSet(0)
         L.grid_groups = gridSet(L.grid_status_h + L.grid_dots_h)
     end
@@ -311,7 +358,7 @@ function KoboldMyBooks:layoutRows()
         local cw = math.min(L.grid_cell_w, math.floor(L.grid_books.cover_h / COVER_RATIO))
         if L.grid_cols > 1 and cw >= 1 and cw < L.grid_cell_w then
             L.grid_cell_w = cw
-            L.grid_gap_x = math.max(base_gap_x, math.floor((L.content_w - L.grid_cols * cw) / (L.grid_cols - 1)))
+            L.grid_gap_x = math.max(base_gap_x, math.floor((L.grid_w - L.grid_cols * cw) / (L.grid_cols - 1)))
         end
     end
     L.grid_cover_h, L.grid_cell_h = L.grid_books.cover_h, L.grid_books.cell_h
@@ -320,20 +367,29 @@ function KoboldMyBooks:layoutRows()
 
     L.thumb_h  = L.row_h - 2 * L.row_pad
     L.thumb_w  = math.floor(L.thumb_h / COVER_RATIO)
-    L.right_w  = math.floor(L.list_w * 0.27)
+    -- Right column (Kindle style): three short rows centred in the row: the
+    -- "…", the file type and the size. Only as wide as the widest of them, so
+    -- the text column keeps the room.
+    local fmt_face = KoboldWidgets.secondaryFace(13)
+    L.right_w = 0
+    for _i, sample in ipairs({ "999.9 MB", "KEPUB", "…" }) do
+        L.right_w = math.max(L.right_w, TextWidget:new{ text = sample, face = fmt_face }:getSize().w)
+    end
     L.text_w   = L.list_w - L.thumb_w - 2 * L.col_gap - L.right_w
-    -- Titles wrap to at most two lines (this is their height), or one line
-    -- when the rows are too short for two lines plus the author.
+    -- Lines of a row, top to bottom: series (only for books in a series),
+    -- title (two lines at most, or one when the rows are too short), author,
+    -- and the reading state. This is their height (without the title).
     local face_title = KoboldWidgets.face(17)
-    local two = TextBoxWidget:new{ text = "A\nA", face = face_title, width = L.text_w }
-    local one = TextBoxWidget:new{ text = "A", face = face_title, width = L.text_w }
-    local author_h = TextWidget:new{ text = "Ag", face = KoboldWidgets.secondaryFace(14) }:getSize().h
-        + Screen:scaleBySize(4)
-    -- Room for the series line too (shown for books in a series).
-    author_h = author_h + TextWidget:new{ text = "AG", face = KoboldWidgets.face(12) }:getSize().h
-        + Screen:scaleBySize(2)
+    local two = TextBoxWidget:new{ text = "A\nA", face = face_title, bold = true, width = L.text_w }
+    local one = TextBoxWidget:new{ text = "A", face = face_title, bold = true, width = L.text_w }
+    local rest_h = TextWidget:new{ text = "Ag", face = KoboldWidgets.secondaryFace(14) }:getSize().h
+        + Screen:scaleBySize(4)                                                -- author
+    rest_h = rest_h + TextWidget:new{ text = "AG", face = KoboldWidgets.secondaryFace(13) }:getSize().h
+        + Screen:scaleBySize(2)                                                -- series
+    rest_h = rest_h + TextWidget:new{ text = "Ag", face = KoboldWidgets.face(13) }:getSize().h
+        + 2 * Screen:scaleBySize(3) + Screen:scaleBySize(5)                    -- state (tag / bar)
     L.title_max_h = two:getSize().h
-    if L.title_max_h + author_h > L.row_h - 2 * L.row_pad then
+    if L.title_max_h + rest_h > L.row_h - 2 * L.row_pad then
         L.title_max_h = one:getSize().h
     end
     two:free()
@@ -407,6 +463,7 @@ function KoboldMyBooks:setupLayout()
         list_bottom_gap = 0,  -- the last row's own padding is the gap to the nav
         bar_w      = Screen:scaleBySize(28),  -- side bar column
         bar_gap    = Screen:scaleBySize(10),  -- between the rows and the bar
+        bar_shift  = Screen:scaleBySize(10),  -- how far the bar and the buttons above go into the right margin
         track_line_w = Screen:scaleBySize(2),
         thumb_bar_w  = Screen:scaleBySize(8),
         thumb_min_h  = Screen:scaleBySize(24),
@@ -437,7 +494,12 @@ function KoboldMyBooks:setupLayout()
     -- zone that looks up what is under the finger when it fires.
     KoboldTaps.add(self, "KoboldTabs", 0, L.y_tabs, W, L.tabs_h, function(ges)
         local i = hitIndex(self.tab_hits, ges.pos)
-        if i then self:showTab(visibleTabs()[i].id) end
+        if not i then return end
+        if self:inGroupView() then
+            self:closeGroup()   -- the header: back to the list
+        else
+            self:showTab(visibleTabs()[i].id)
+        end
     end)
     KoboldTaps.add(self, "KoboldPills", 0, L.y_pills, W, L.pills_h, function(ges)
         local i = hitIndex(self.pill_hits, ges.pos)
@@ -450,7 +512,7 @@ function KoboldMyBooks:setupLayout()
     KoboldTaps.add(self, "KoboldSideBar", split_x, L.y_list, W - split_x, L.list_h, function(ges)
         self:onBarTap(ges.pos)
     end)
-    -- Full width: in grid view the last column reaches under the side bar strip.
+    -- Full width: the hold on the side bar strip is dropped in onListHold.
     KoboldTaps.hold(self, "KoboldListHold", 0, L.y_list, W, L.list_h, function(ges)
         self:onListHold(ges.pos)
     end)
@@ -464,14 +526,14 @@ function KoboldMyBooks:setupLayout()
             },
             handler = function(ges)
                 -- Like scrolling: swipe up for the next page, down for the
-                -- previous one. Sideways swipes do nothing.
+                -- previous one, in the list and in the grid. Sideways swipes
+                -- do nothing.
                 -- Other directions (diagonals) are left for KOReader's own
                 -- gestures (see addScreenEvents).
                 local d = ges.direction
-                local grid = self:isGrid()
-                if d == "north" or (grid and d == "west") then
+                if d == "north" then
                     self:goToPage(self.page + 1)
-                elseif d == "south" or (grid and d == "east") then
+                elseif d == "south" then
                     self:goToPage(self.page - 1)
                 else
                     return false
@@ -480,12 +542,41 @@ function KoboldMyBooks:setupLayout()
             end,
         },
     })
+    -- A swipe along the row of pills turns the page of black pills. While filters
+    -- are on, this band keeps every swipe that starts on it: whatever it does
+    -- not use (a single page of pills, a slanted swipe, a multiswipe, two fingers)
+    -- would go on to KOReader's own gestures, and a gesture such as rotate
+    -- would fire while the user is only sliding the pills.
+    local function pillsSwipe(ges)
+        if not self.pill_filtering then return false end
+        if ges.ges == "two_finger_swipe" then return true end
+        local d = ges.direction
+        if ges.ges == "multiswipe" and type(ges.multiswipe_directions) == "string" then
+            d = ges.multiswipe_directions:match("^(%S+)")
+        end
+        if type(d) ~= "string" then return true end
+        if d:find("west", 1, true) then
+            self:turnPillPage(1)       -- left, also slanted: the next page
+        elseif d:find("east", 1, true) then
+            self:turnPillPage(-1)      -- right, also slanted: the previous page
+        elseif ges.ges == "swipe" then
+            return false               -- straight up or down: left to KOReader
+        end
+        return true
+    end
+    local pills_zone = {
+        ratio_x = 0, ratio_y = L.y_pills / H,
+        ratio_w = 1, ratio_h = L.pills_h / H,
+    }
+    self:registerTouchZones({
+        { id = "KoboldPillsSwipe",      ges = "swipe",            screen_zone = pills_zone, handler = pillsSwipe },
+        { id = "KoboldPillsMultiswipe", ges = "multiswipe",       screen_zone = pills_zone, handler = pillsSwipe },
+        { id = "KoboldPillsTwoFinger",  ges = "two_finger_swipe", screen_zone = pills_zone, handler = pillsSwipe },
+    })
     -- Touch the side bar and slide the finger: the bar and the page follow it.
-    -- Registered after the list hold and swipe zones so it is asked first. Not in grid view,
-    -- where this strip is part of the grid.
+    -- Registered after the list hold and swipe zones so it is asked first.
     KoboldWidgets.registerBarDrag(self, {
         rect = function()
-            if self:isGrid() then return nil end
             return Geom:new{ x = split_x, y = L.y_list, w = W - split_x, h = L.list_h }
         end,
         bar  = function() return self:barOpts() end,
@@ -590,11 +681,11 @@ function KoboldMyBooks:isGrid()
 end
 
 -- The filters of the Sort & Filter sheet that are on: { status, lang, kind },
--- each nil when not chosen. They narrow the books of every tab but Files (a
--- folder lists what is in it); Files has none today, but its pills and More
--- menu already follow the same rules for when it gets them.
+-- each nil when not chosen. They narrow the books of every tab, Files too (there
+-- they narrow the books of the open folder; its folders always stay, see
+-- arrangeFolder).
 function KoboldMyBooks:filtersApply()
-    return self.tab ~= "files"
+    return true
 end
 
 function KoboldMyBooks:filters()
@@ -618,15 +709,46 @@ function KoboldMyBooks:findGroup(kind, key)
     return nil
 end
 
+-- Files: the entries of a folder (from listFolder: its folders, then its books)
+-- with the Sort & Filter sheet applied. The filters and the sort work on the
+-- books; the folders always stay (they are how you move around), above the
+-- books, in name order (Z-A when that is chosen). With no sort and no A-Z / Z-A
+-- chosen the books keep the order of the file names, as before.
+function KoboldMyBooks:arrangeFolder(entries)
+    local dirs, books = {}, {}
+    for _i, e in ipairs(entries) do
+        if e.is_dir then dirs[#dirs + 1] = e else books[#books + 1] = e end
+    end
+    books = KoboldMyBooksData.matching(books, self:filters())
+    if self.sort or self.alpha then
+        books = KoboldMyBooksData.arrange(books, self.sort, self.alpha)
+    end
+    if self.alpha == "za" then
+        table.sort(dirs, function(a, b) return a.name:lower() > b.name:lower() end)
+    end
+    for _i, b in ipairs(books) do dirs[#dirs + 1] = b end
+    return dirs
+end
+
 -- Recomputes the list for the current view and clamps the page to it.
 function KoboldMyBooks:applyList()
     if self.tab == "files" then
-        self.list = self:listFolder(self:currentFolder())
+        self.list = self:arrangeFolder(self:listFolder(self:currentFolder()))
     elseif self.tab == "books" then
         local list = KoboldMyBooksData.matching(self.books, self:filters())
         self.list = KoboldMyBooksData.arrange(list, self.sort, self.alpha)
     elseif self.group then
-        self.list = self.group.books
+        -- Inside an author, series, collection or genre: the Sort & Filter
+        -- sheet orders its books too. With no sort and no A-Z / Z-A a
+        -- collection is in title order (as in Home), the others keep their
+        -- own order (a series by volume).
+        if self.sort or self.alpha then
+            self.list = KoboldMyBooksData.arrange(self.group.books, self.sort, self.alpha)
+        elseif self.tab == "collections" then
+            self.list = KoboldMyBooksData.sort(self.group.books, "title_asc")
+        else
+            self.list = self.group.books
+        end
     else
         local groups = KoboldMyBooksData.getGroups(self.books, self.tab)
         groups = KoboldMyBooksData.filterGroups(groups, self:filters())
@@ -671,13 +793,10 @@ function KoboldMyBooks:build()
                 self:buildPills(),
             },
             VerticalSpan:new{ width = L.list_gap },
-            self:isGrid() and VerticalGroup:new{
-                align = "left",
-                self:buildGrid(),
-            } or HorizontalGroup:new{
+            HorizontalGroup:new{
                 align = "top",
-                self:buildList(),
-                HorizontalSpan:new{ width = L.bar_gap },
+                self:isGrid() and self:buildGrid() or self:buildList(),
+                HorizontalSpan:new{ width = L.bar_gap + L.bar_shift },
                 self:buildSidebar(),
             },
         },
@@ -717,7 +836,7 @@ function KoboldMyBooks:refreshList()
         self.quiet_turns = 0
         mode = "flashui"
     end
-    local dirty_y = self:isGrid() and L.y_pills or L.y_list
+    local dirty_y = L.y_list
     UIManager:setDirty(self, function()
         return mode, Geom:new{ x = 0, y = dirty_y, w = L.W, h = L.H - dirty_y }
     end)
@@ -752,10 +871,45 @@ function KoboldMyBooks:refreshCovers()
     if not self.closed then self:refreshList() end
 end
 
+-- True inside an author, series, collection or genre (Files has no groups):
+-- the tabs give their place to the header of that group (buildGroupHeader).
+function KoboldMyBooks:inGroupView()
+    return self.group ~= nil and self.tab ~= "files"
+end
+
+-- Inside an author, series, collection or genre the tabs give their place to a
+-- header: a soft grey round back button and the name of the group in bold, with
+-- no rule under it. It is as tall as the tabs, so nothing below it moves, and
+-- the whole band takes you back to the list.
+function KoboldMyBooks:buildGroupHeader()
+    local L = self.L
+    local d = math.min(L.pills_h, L.tabs_h)
+    local back = FrameContainer:new{
+        bordersize = 0, margin = 0, padding = 0,
+        radius = math.floor(d / 2),
+        background = pillColor(),
+        CenterContainer:new{
+            dimen = Geom:new{ w = d, h = d },
+            OptionSheet.iconWidget("chevron-left", Screen:scaleBySize(18), Blitbuffer.COLOR_BLACK),
+        },
+    }
+    local gap = Screen:scaleBySize(12)
+    local title = TextWidget:new{
+        text = tostring(self.group.name or ""), face = KoboldWidgets.face(20), bold = true,
+        max_width = L.content_w - d - gap,
+    }
+    self.tab_hits = { Geom:new{ x = L.margin, y = L.y_tabs, w = L.content_w, h = L.tabs_h } }
+    return LeftContainer:new{
+        dimen = Geom:new{ w = L.content_w, h = L.tabs_h },
+        HorizontalGroup:new{ align = "center", back, HorizontalSpan:new{ width = gap }, title },
+    }
+end
+
 -- The four tabs over a full-width light rule. The selected tab is bold with
 -- a black bar that sits on the rule. Records each tab's tap rectangle.
 function KoboldMyBooks:buildTabs()
     local L = self.L
+    if self:inGroupView() then return self:buildGroupHeader() end
     local row = HorizontalGroup:new{}
     local x = L.margin
     self.tab_hits = {}
@@ -852,8 +1006,9 @@ end
 
 -- The grey pill (or label) on the left of the row for the current view: the
 -- back pill of Files or of an open group, or Add collection. Empty on the
--- other tabs. While filter pills are on, it gives its place to them and
--- goes to the More menu (see movedItems).
+-- other tabs. While filter pills are on it keeps its place on Files only (they
+-- sit beside it); on the other tabs the pills take its place and it goes to the
+-- More menu (see movedItems and buildPills).
 function KoboldMyBooks:leftSpecs()
     if self.tab == "files" then
         -- Back pill to the parent folder, also above the home folder; at
@@ -867,10 +1022,7 @@ function KoboldMyBooks:leftSpecs()
     elseif self.tab == "books" then
         return {}  -- Status, sort, A-Z and language live in the adjust sheet
     elseif self.group then
-        return { {
-            label = self.group.name, back = true,
-            action = function() self:closeGroup() end,
-        } }
+        return {}  -- the back arrow is in the header that replaces the tabs
     elseif self.tab == "collections" then
         -- Where the Filter / Sort pills were: a grey pill to make a collection.
         return { { label = _("Add collection"), add = true, action = function() self:newCollection() end } }
@@ -907,11 +1059,13 @@ function KoboldMyBooks:filterPills()
 end
 
 -- The rows the More menu takes over from the left of the row while filter
--- pills are on: Back (a folder of Files, or an open group) and Add collection.
--- Empty when no pill is showing (the buttons are on the row then).
+-- pills are on: Add collection (the list of collections). Empty when no pill
+-- is showing (the button is on the row then) and on Files, where the grey pill
+-- stays and the filters sit beside it. A group has no Back pill: its back arrow
+-- is in the header.
 function KoboldMyBooks:movedItems()
     local items = {}
-    if #self:filterPills() == 0 then return items end
+    if self.tab == "files" or #self:filterPills() == 0 then return items end
     for _i, spec in ipairs(self:leftSpecs()) do
         if spec.back then
             items[#items + 1] = { text = _("Back"), icon = { "arrow-left", "chevron-left" }, action = spec.action }
@@ -922,65 +1076,178 @@ function KoboldMyBooks:movedItems()
     return items
 end
 
+-- Turns every filter off at once (the round X button before the black pills).
+function KoboldMyBooks:clearFilters()
+    self.filter, self.lang, self.kind = "all", nil, nil
+    saveChoice(FILTER_KEY, "all")
+    saveChoice(LANG_KEY, nil)
+    saveChoice(TYPE_KEY, nil)
+    self.page = 1
+    self.pill_page = 1
+    if self.group then
+        self.group = self:findGroup(self.tab, self.group.key) or self.group
+    end
+    self:applyList()
+    self:refresh()
+end
+
+-- Goes to the next (1) or previous (-1) page of black pills. False when there
+-- is no such page.
+function KoboldMyBooks:turnPillPage(delta)
+    local pages = self.pill_pages or 1
+    local page = math.max(1, math.min((self.pill_page or 1) + delta, pages))
+    if page == (self.pill_page or 1) then return false end
+    self.pill_page = page
+    self:refresh()
+    return true
+end
+
 -- The pills for the current view, left to right. Records each pill's tap
--- rectangle and action.
+-- rectangle and action. While filters are on, a light grey round button with
+-- an X (it turns every filter off) and the black pills of the filters come on
+-- the row: on Files beside the grey pill (Back), on the other tabs in its place
+-- (it goes to the More menu, see movedItems). When they do not all fit, the X
+-- and the black pills are split in pages (the grey pill of Files stays), as the
+-- chips of Home are: a chevron right after the last button of a page goes to
+-- the next page and, from the second page on, a chevron left goes back (a swipe
+-- along the row does the same, see turnPillPage).
 function KoboldMyBooks:buildPills()
     local L = self.L
     local icon_size = Screen:scaleBySize(18)
     local specs = self:leftSpecs()
     local filter_pills = self:filterPills()
-    if #filter_pills > 0 then
-        -- The black pills take the place of the grey one, which is in More.
-        specs = {}
-        for _i, f in ipairs(filter_pills) do
-            specs[#specs + 1] = { label = f.label, filter = true, action = f.action }
-        end
-    end
+    local filtering = #filter_pills > 0
+    -- On Files the filters sit beside the grey pill; elsewhere they take its
+    -- place (it is in the More menu then).
+    local beside = filtering and self.tab == "files"
+    if filtering and not beside then specs = {} end
     -- Room the icons on the right take (adjust, more, a plus, the page
-    -- indicator), so the black pills stop before them.
+    -- indicator), so the pills stop before them.
     local right_icons = 2 + ((self:inCollection() or self.tab == "files") and 1 or 0)
     local reserved = right_icons * (Screen:scaleBySize(26) + Screen:scaleBySize(14))
         + Screen:scaleBySize(6) + Screen:scaleBySize(70)
     local limit = L.margin + L.content_w - reserved
+    -- Beside filters, the grey pill leaves room for them: at most this wide.
+    local grey_cap = beside and math.floor((limit - L.margin) * 0.4) or nil
+
+    -- One pill of the view (grey): returns the widget and its width.
+    local function buildSpec(spec)
+        if spec.plain then
+            return self:buildPill(spec.label,
+                KoboldWidgets.icon("home", icon_size, { fallback = "appbar.filebrowser" }), true,
+                L.content_w - 2 * L.pill_pad - icon_size - Screen:scaleBySize(6))
+        elseif spec.add then
+            local max_text = grey_cap and (grey_cap - 2 * L.pill_pad - icon_size - Screen:scaleBySize(6)) or nil
+            return self:buildPill(spec.label,
+                OptionSheet.iconWidget("plus", icon_size, Blitbuffer.COLOR_BLACK), true, max_text)
+        elseif spec.back then
+            -- Back pill: left chevron and the group's name, cut to fit.
+            local max_text
+            if grey_cap then
+                max_text = grey_cap - 2 * L.pill_pad - icon_size - Screen:scaleBySize(6)
+            else
+                max_text = L.content_w - 2 * L.pill_pad - icon_size - Screen:scaleBySize(6)
+                max_text = max_text - Screen:scaleBySize(40) - 3 * L.pill_gap
+                if self:inCollection() then   -- and room for the plus
+                    max_text = max_text - Screen:scaleBySize(26) - Screen:scaleBySize(18)
+                end
+            end
+            return self:buildPill(spec.label, KoboldWidgets.icon("chevron.left", icon_size), true, max_text)
+        end
+        return self:buildPill(spec.label, KoboldWidgets.chevronDown(icon_size))
+    end
+
+    -- Everything on the row, left to right: { widget, w, action }.
+    local entries = {}
+    for _i, spec in ipairs(specs) do
+        local pill, w = buildSpec(spec)
+        entries[#entries + 1] = { widget = pill, w = w, action = spec.action }
+    end
+
+    self.pill_pages = 1
+    self.pill_filtering = filtering   -- the swipe zone of the row keeps its swipes (see init)
+    if filtering then
+        local gap = L.pill_gap
+        -- The grey pill of Files (Back) stays where it is; the X and the black
+        -- pills are what pages.
+        local pinned = entries
+        entries = {}
+        -- The round X button (black, with a white X, like the pills): turns every filter off.
+        local d = L.pills_h
+        local clear = FrameContainer:new{
+            bordersize = 0, margin = 0, padding = 0,
+            radius = math.floor(d / 2),
+            background = Blitbuffer.COLOR_BLACK,
+            CenterContainer:new{
+                dimen = Geom:new{ w = d, h = d },
+                -- a white X: an svg tinted white does not come out white, so the icon
+                -- is painted from its mask (OutlinedIcon; its outline is black, which
+                -- is invisible on the black circle)
+                require("kobold.ui.outlined_icon"):new{ name = "x", size = Screen:scaleBySize(16) },
+            },
+        }
+        entries[#entries + 1] = { widget = clear, w = d, action = function() self:clearFilters() end }
+        -- Then the black pills.
+        for _i, f in ipairs(filter_pills) do
+            local pill, w = self:buildPill(f.label, nil, false, math.floor(L.content_w / 2), true)
+            entries[#entries + 1] = { widget = pill, w = w, action = f.action }
+        end
+
+        local function navButton(name)
+            local btn = FrameContainer:new{
+                bordersize = 0, margin = 0, padding = 0,
+                padding_left = Screen:scaleBySize(8), padding_right = Screen:scaleBySize(8),
+                OptionSheet.iconWidget(name, Screen:scaleBySize(20), Blitbuffer.COLOR_BLACK),
+            }
+            return btn, btn:getSize().w
+        end
+        local prev_btn, nav_w = navButton("chevron-left")
+        local next_btn = navButton("chevron-right")
+
+        -- Pages over the X and the black pills, in the room the grey pill leaves.
+        local all = entries
+        local avail = limit - L.margin
+        for _i, e in ipairs(pinned) do avail = avail - e.w - gap end
+        local pages, i, n = {}, 1, #all
+        while i <= n do
+            local budget = avail - ((#pages > 0) and (nav_w + gap) or 0)
+            local need = 0
+            for j = i, n do need = need + all[j].w + (j > i and gap or 0) end
+            if need > budget then budget = budget - (nav_w + gap) end
+            local from, used = i, 0
+            while i <= n do
+                local w = all[i].w + (i > from and gap or 0)
+                if i > from and used + w > budget then break end
+                used = used + w
+                i = i + 1
+            end
+            pages[#pages + 1] = { from = from, to = i - 1 }
+        end
+        local page = math.max(1, math.min(self.pill_page or 1, #pages))
+        self.pill_page, self.pill_pages = page, #pages
+
+        entries = {}
+        for _i, e in ipairs(pinned) do entries[#entries + 1] = e end
+        if page > 1 then
+            entries[#entries + 1] = { widget = prev_btn, w = nav_w, action = function() self:turnPillPage(-1) end }
+        end
+        for idx = pages[page].from, pages[page].to do
+            entries[#entries + 1] = all[idx]
+        end
+        if page < #pages then
+            entries[#entries + 1] = { widget = next_btn, w = nav_w, action = function() self:turnPillPage(1) end }
+        end
+    end
 
     local row = HorizontalGroup:new{ align = "center" }
     local x = L.margin
     self.pill_hits, self.pill_actions = {}, {}
-    for i, spec in ipairs(specs) do
-        local pill, w
-        if spec.filter then
-            -- Black pill: tap to turn the filter off. The ones that do not
-            -- fit are gathered in a "+N" pill that opens the sheet.
-            pill, w = self:buildPill(spec.label, nil, false, math.floor(L.content_w / 2), true)
-            if x + w > limit and i > 1 then
-                local left = #specs - i + 1
-                pill, w = self:buildPill("+" .. left, nil, false, nil, true)
-                spec.action = function() self:showViewDialog() end
-                specs[i + 1] = nil  -- the rest is in the "+N"
-            end
-        elseif spec.plain then
-            pill, w = self:buildPill(spec.label,
-                KoboldWidgets.icon("home", icon_size, { fallback = "appbar.filebrowser" }), true,
-                L.content_w - 2 * L.pill_pad - icon_size - Screen:scaleBySize(6))
-        elseif spec.add then
-            pill, w = self:buildPill(spec.label,
-                OptionSheet.iconWidget("plus", icon_size, Blitbuffer.COLOR_BLACK), true)
-        elseif spec.back then
-            -- Back pill: left chevron and the group's name, cut to fit.
-            local max_text = L.content_w - 2 * L.pill_pad - icon_size - Screen:scaleBySize(6)
-            max_text = max_text - Screen:scaleBySize(40) - 3 * L.pill_gap
-            if self:inCollection() then   -- and room for the plus
-                max_text = max_text - Screen:scaleBySize(26) - Screen:scaleBySize(18)
-            end
-            pill, w = self:buildPill(spec.label, KoboldWidgets.icon("chevron.left", icon_size), true, max_text)
-        else
-            pill, w = self:buildPill(spec.label, KoboldWidgets.chevronDown(icon_size))
-        end
+    for i, e in ipairs(entries) do
         if i > 1 then row[#row + 1] = HorizontalSpan:new{ width = L.pill_gap } end
-        row[#row + 1] = pill
-        self.pill_hits[i] = Geom:new{ x = x, y = L.y_pills, w = w, h = L.pills_h }
-        self.pill_actions[i] = spec.action
-        x = x + w + L.pill_gap
+        row[#row + 1] = e.widget
+        self.pill_hits[i] = Geom:new{ x = x, y = L.y_pills, w = e.w, h = L.pills_h }
+        self.pill_actions[i] = e.action
+        x = x + e.w + L.pill_gap
     end
 
     -- Right end: inside a collection a plus that adds books to it, then the
@@ -1038,31 +1305,18 @@ function KoboldMyBooks:buildPills()
         }
     end
     if #items > 0 then
-        -- The last button sits close to the right edge to leave room for the page indicator.
+        -- The last button sits close to the right edge.
         local inset = Screen:scaleBySize(6)
         local between = Screen:scaleBySize(14)
         local total = between * (#items - 1)
         for _i, it in ipairs(items) do total = total + it.width end
-        local page_txt, page_w = nil, 0
-        local page_gap = Screen:scaleBySize(10)
-        if self:isGrid() and (self.pages or 1) > 1 then
-            page_txt = TextWidget:new{
-                text = self.page .. "|" .. self.pages,
-                face = KoboldWidgets.secondaryFace(14),
-                fgcolor = KoboldWidgets.subtitleColor(),
-            }
-            page_w = page_txt:getSize().w + page_gap
-        end
         -- Width of the pills so far, from the loop above. Not row:getSize():
         -- that would fix the group's layout before the icons are added, and
         -- painting the unlaid-out icons crashes KOReader.
-        local used = (#specs > 0) and (x - L.margin - L.pill_gap) or 0
-        row[#row + 1] = HorizontalSpan:new{ width = math.max(0, L.content_w - used - total - inset - page_w) }
-        if page_txt then
-            row[#row + 1] = page_txt
-            row[#row + 1] = HorizontalSpan:new{ width = page_gap }
-        end
-        local cx = L.margin + L.content_w - inset - total
+        local used = (#entries > 0) and (x - L.margin - L.pill_gap) or 0
+        -- (the buttons go a little into the right margin, like the side bar)
+        row[#row + 1] = HorizontalSpan:new{ width = math.max(0, L.content_w - used - total - inset + L.bar_shift) }
+        local cx = L.margin + L.content_w - inset - total + L.bar_shift
         local half = math.floor(between / 2)
         for i, it in ipairs(items) do
             if i > 1 then
@@ -1091,8 +1345,8 @@ end
 
 -- Long-press on the Collections list: that collection's options.
 function KoboldMyBooks:onListHold(pos)
-    if self:isGrid() then return self:onGridHold(pos) end
     if pos.x >= self.L.x_bar - math.floor(self.L.bar_gap / 2) then return end  -- the side bar
+    if self:isGrid() then return self:onGridHold(pos) end
     local item = self:itemAt(pos)
     if not item then return end
     if self:selecting() then
@@ -1172,7 +1426,7 @@ end
 -- the clipboard holds something) and, last, Settings; inside a collection,
 -- Select and Settings; on the other tabs, Refresh library and Settings. While
 -- filter pills are on, the menu starts with the buttons that left the row for
--- them (Back, Add collection; see movedItems).
+-- them (Add collection; see movedItems).
 function KoboldMyBooks:openMoreMenu(rect)
     local function settings() require("kobold.ui.settings").show() end
     local moved = self:movedItems()
@@ -1209,7 +1463,6 @@ function KoboldMyBooks:openMoreMenu(rect)
         return
     end
     local items = {}
-    for _i, it in ipairs(moved) do items[#items + 1] = it end
     -- Select only exists while the clipboard is empty: with a pending copy /
     -- move, clear it (or paste) first.
     if not Clipboard.hasBoard() then
@@ -1235,66 +1488,134 @@ function KoboldMyBooks:openMoreMenu(rect)
     require("kobold.ui.book_menu").show{ screen = self, anchor = rect, align = "right", items = items }
 end
 
--- Status text in the right column: Unread, 42% read, or Finished.
-local function statusText(item)
-    if item.status == "finished" then return _("Finished") end
-    if item.status == "onhold" then return _("On hold") end
-    if item.status == "reading" then
-        if item.percent then
-            return math.floor(item.percent * 100) .. _("% read")
-        end
-        return _("Reading")
+-- One book row, laid out like the Kindle's list: the cover, then a column
+-- with the series (black, italic, only for books in a series), the title
+-- (bold), the author and the reading state (the same one Home's list shows: a tag for
+-- Read / On hold, or a bar with its percentage). At the right end the "…"
+-- menu button, the file type and the size, in three rows centred in the row.
+-- Exactly row_h tall.
+local C_TRACK, C_FILL, C_TAG = Blitbuffer.Color8(0xCC), Blitbuffer.Color8(0x33), Blitbuffer.Color8(0xDD)
+
+-- Rounded progress bar (same as Home's list).
+local ListBar = Widget:extend{ width = 0, height = 0, percentage = 0 }
+function ListBar:getSize() return Geom:new{ w = self.width, h = self.height } end
+function ListBar:paintTo(bb, x, y)
+    local radius = math.floor(self.height / 2)
+    bb:paintRoundedRect(x, y, self.width, self.height, C_TRACK, radius)
+    local fill = math.floor(self.width * self.percentage)
+    if fill > 0 then
+        bb:paintRoundedRect(x, y, math.max(fill, self.height), self.height, C_FILL, radius)
     end
-    return _("Unread")
 end
 
--- One book row: cover, title over authors, and status over format and size
--- on the right, with the "…" menu button under them. Exactly row_h tall.
-local SERIES_MAX_CHARS = 26
+-- Face of the series line: the italic of the secondary font the user chose,
+-- or that font as it is when it has no italic.
+local function seriesFace(size)
+    return KoboldFonts.italicFace("secondary", size) or KoboldWidgets.secondaryFace(size)
+end
 
--- "NAME - N" for the series line, the name cut after SERIES_MAX_CHARS.
-local function seriesLine(item)
+-- "Series name · 3". When it is wider than the room, only the name is cut (with
+-- "..." at the end), as late as the room allows, and the number stays.
+local function seriesLine(item, face, max_w)
     local util = require("util")
-    local name = item.series:upper()
-    local chars = util.splitToChars and util.splitToChars(name) or nil
-    if chars and #chars > SERIES_MAX_CHARS then
-        name = table.concat(chars, "", 1, SERIES_MAX_CHARS):gsub("%s+$", "") .. "..."
-    elseif not chars and #name > SERIES_MAX_CHARS then
-        name = name:sub(1, SERIES_MAX_CHARS) .. "..."
-    end
+    local suffix = ""
     if item.series_index then
         local n = item.series_index
         if n == math.floor(n) then n = math.floor(n) end
-        name = name .. " - " .. tostring(n)
+        suffix = " · " .. tostring(n)
     end
-    return name
+    local function width(text)
+        local t = TextWidget:new{ text = text, face = face }
+        local w = t:getSize().w
+        t:free()
+        return w
+    end
+    local name = item.series
+    if width(name .. suffix) <= max_w then return name .. suffix end
+    local chars = util.splitToChars and util.splitToChars(name) or nil
+    if not chars then
+        chars = {}
+        for ch in name:gmatch("[%z\1-\127\194-\244][\128-\191]*") do chars[#chars + 1] = ch end
+    end
+    -- the most characters of the name that fit with the "..." and the number
+    local lo, hi = 1, #chars
+    while lo < hi do
+        local mid = math.ceil((lo + hi) / 2)
+        local cut = table.concat(chars, "", 1, mid):gsub("%s+$", "")
+        if width(cut .. "..." .. suffix) <= max_w then lo = mid else hi = mid - 1 end
+    end
+    return (table.concat(chars, "", 1, lo):gsub("%s+$", "")) .. "..." .. suffix
+end
+
+-- The reading state, as in Home's list: a tag (On hold with its percentage,
+-- or Read), a bar with "NN% Read", or nothing for a book not started.
+function KoboldMyBooks:listStatus(item, w)
+    local function grey(text)
+        return TextWidget:new{ text = text, face = KoboldWidgets.secondaryFace(13),
+            fgcolor = KoboldWidgets.subtitleColor(), max_width = w }
+    end
+    local function tag(text)
+        return FrameContainer:new{
+            bordersize = 0, margin = 0, radius = Screen:scaleBySize(7), background = C_TAG,
+            padding_left = Screen:scaleBySize(12), padding_right = Screen:scaleBySize(12),
+            padding_top = Screen:scaleBySize(3), padding_bottom = Screen:scaleBySize(3),
+            TextWidget:new{ text = text, face = KoboldWidgets.face(13), fgcolor = Blitbuffer.COLOR_BLACK },
+        }
+    end
+    local pct = tonumber(item.percent)
+    if item.status == "onhold" then
+        local status = HorizontalGroup:new{ align = "center", tag(_("On hold")) }
+        if pct and pct > 0 then
+            status[#status + 1] = HorizontalSpan:new{ width = Screen:scaleBySize(10) }
+            status[#status + 1] = grey(math.floor(pct * 100 + 0.5) .. "%")
+        end
+        return status
+    elseif item.status == "finished" or (pct and pct >= 1) then
+        return tag(_("Read"))
+    elseif pct and pct > 0 then
+        local label = grey(string.format(_("%d%% Read"), math.floor(pct * 100 + 0.5)))
+        local space = Screen:scaleBySize(14)
+        local bar_w = math.min(Screen:scaleBySize(110), w - label:getSize().w - space)
+        return HorizontalGroup:new{
+            align = "center",
+            ListBar:new{ width = math.max(bar_w, Screen:scaleBySize(30)),
+                height = math.max(3, Screen:scaleBySize(5)), percentage = pct },
+            HorizontalSpan:new{ width = space },
+            label,
+        }
+    end
+    return nil
 end
 
 function KoboldMyBooks:buildBookRow(item)
     local L = self.L
     local face_title = KoboldWidgets.face(17)
     local title = TextBoxWidget:new{
-        text = item.title, face = face_title, width = L.text_w, alignment = "left",
+        text = item.title, face = face_title, bold = true, width = L.text_w, alignment = "left",
     }
     if title:getSize().h > L.title_max_h then
         title:free()
         title = TextBoxWidget:new{
-            text = item.title, face = face_title, width = L.text_w, alignment = "left",
+            text = item.title, face = face_title, bold = true, width = L.text_w, alignment = "left",
             height = L.title_max_h, height_overflow_show_ellipsis = true,
         }
     end
 
-    local middle = VerticalGroup:new{ align = "left", title }
-    -- Series under the title, in small capitals: the name cut short, then
-    -- its number ("THE SAGA OF TANYA... - 1").
+    local middle = VerticalGroup:new{ align = "left" }
+    -- Series first, above the title, in black and italic (the italic of the
+    -- secondary font, see seriesFace). A book with no series starts with its
+    -- title.
     if item.series then
-        middle[#middle + 1] = VerticalSpan:new{ width = Screen:scaleBySize(2) }
+        local series_face = seriesFace(13)
         middle[#middle + 1] = TextWidget:new{
-            text = seriesLine(item),
-            face = KoboldWidgets.face(12),
+            text = seriesLine(item, series_face, L.text_w),
+            face = series_face,
+            fgcolor = Blitbuffer.COLOR_BLACK,
             max_width = L.text_w,
         }
+        middle[#middle + 1] = VerticalSpan:new{ width = Screen:scaleBySize(2) }
     end
+    middle[#middle + 1] = title
     if item.authors then
         middle[#middle + 1] = VerticalSpan:new{ width = Screen:scaleBySize(4) }
         middle[#middle + 1] = TextWidget:new{
@@ -1304,24 +1625,16 @@ function KoboldMyBooks:buildBookRow(item)
             max_width = L.text_w,
         }
     end
-
-    local size = KoboldMyBooksData.formatSize(item.size)
-    local format = item.ext ~= "" and item.ext or nil
-    if format and size then format = format .. " · " .. size else format = format or size end
-    local right = VerticalGroup:new{
-        align = "right",
-        TextWidget:new{ text = statusText(item), face = KoboldWidgets.face(14), max_width = L.right_w },
-    }
-    if format then
-        right[#right + 1] = VerticalSpan:new{ width = Screen:scaleBySize(2) }
-        right[#right + 1] = TextWidget:new{
-            text = format,
-            face = KoboldWidgets.secondaryFace(13),
-            fgcolor = KoboldWidgets.subtitleColor(),
-            max_width = L.right_w,
-        }
+    local status = self:listStatus(item, L.text_w)
+    if status then
+        middle[#middle + 1] = VerticalSpan:new{ width = Screen:scaleBySize(5) }
+        middle[#middle + 1] = status
     end
-    right[#right + 1] = VerticalSpan:new{ width = Screen:scaleBySize(4) }
+
+    -- Right column: three rows, centred vertically in the row: the "…", the
+    -- file type and the size (EPUB / 1.2 MB), right aligned.
+    local size = KoboldMyBooksData.formatSize(item.size)
+    local format = item.ext ~= "" and item.ext:upper() or nil
     local dots
     if self:selecting() then
         -- Selection mode: a box that is ticked when the book is selected.
@@ -1330,11 +1643,22 @@ function KoboldMyBooks:buildBookRow(item)
     else
         dots = TextWidget:new{ text = "…", face = KoboldWidgets.face(18), bold = true }
     end
-    right[#right + 1] = dots
+    local dots_h = dots:getSize().h
+    local right = VerticalGroup:new{ align = "right", dots }
+    for _i, line in ipairs({ format or false, size or false }) do
+        if line then
+            right[#right + 1] = VerticalSpan:new{ width = Screen:scaleBySize(3) }
+            right[#right + 1] = TextWidget:new{
+                text = line,
+                face = KoboldWidgets.secondaryFace(13),
+                fgcolor = KoboldWidgets.subtitleColor(),
+                max_width = L.right_w,
+            }
+        end
+    end
     -- Where the "..." sits in the row (its middle, from the row's top), for
-    -- the book menu's arrow. The right column is centred in the row.
-    local right_h = right:getSize().h
-    item.dots_y = math.floor((L.row_h - right_h) / 2) + right_h - math.floor(dots:getSize().h / 2)
+    -- the book menu's arrow.
+    item.dots_y = math.floor((L.row_h - right:getSize().h) / 2) + math.floor(dots_h / 2)
 
     -- The thumbnail, with the "Opening" pill over it while the book opens.
     local tw, th = KoboldWidgets.coverBox(item.file, L.thumb_w, L.thumb_h)
@@ -1535,15 +1859,12 @@ function KoboldMyBooks:buildList()
         used = used + slot_h - L.line_h
         -- Nothing under the last row of the page.
         if i < count then
-            if groups or item.is_dir then
-                list[#list + 1] = LineWidget:new{
-                    dimen = Geom:new{ w = L.list_w, h = L.line_h },
-                    background = Blitbuffer.COLOR_LIGHT_GRAY,
-                }
-            else
-                -- a book row: the room of the separator, left empty
-                list[#list + 1] = VerticalSpan:new{ width = L.line_h }
-            end
+            -- A light grey rule under every row (books too: with the "…" and
+            -- the file type at the right, the rows need telling apart).
+            list[#list + 1] = LineWidget:new{
+                dimen = Geom:new{ w = L.list_w, h = L.line_h },
+                background = Blitbuffer.COLOR_LIGHT_GRAY,
+            }
             used = used + L.line_h
         end
     end
@@ -1696,10 +2017,10 @@ function KoboldMyBooks:buildGrid()
     self.folder_info, self.folder_books = {}, nil
     if #self.list == 0 then
         return CenterContainer:new{
-            dimen = Geom:new{ w = L.content_w, h = L.grid_h },
+            dimen = Geom:new{ w = L.grid_w, h = L.grid_h },
             TextWidget:new{
                 text = self:emptyText(), face = KoboldWidgets.secondaryFace(16),
-                fgcolor = KoboldWidgets.subtitleColor(), max_width = L.content_w,
+                fgcolor = KoboldWidgets.subtitleColor(), max_width = L.grid_w,
             },
         }
     end
@@ -1784,19 +2105,11 @@ function KoboldMyBooks:buildGrid()
             grid[#grid + 1] = VerticalSpan:new{ width = L.grid_gap_y }
             used = used + L.grid_gap_y
         end
-        grid[#grid + 1] = KoboldWidgets.fixed(L.content_w, L.grid_cell_h, row)
+        grid[#grid + 1] = KoboldWidgets.fixed(L.grid_w, L.grid_cell_h, row)
         used = used + L.grid_cell_h
     end
     grid[#grid + 1] = VerticalSpan:new{ width = math.max(0, L.grid_h - used) }
     return grid
-end
-
--- Page and page count for the nav bar's indicator ("1|3", under the mini
--- cover, as on Home). Only the grid view shows it: the list views have the
--- side bar.
-function KoboldMyBooks:getPageInfo()
-    if self:isGrid() then return self.page, self.pages end
-    return nil
 end
 
 -- The grid cell under `pos`: its item, its column, and its top left corner on
@@ -1896,10 +2209,7 @@ end
 -- A tap on the side bar: the arrows turn one page, a tap on the track jumps
 -- to the page at that height.
 function KoboldMyBooks:onBarTap(pos)
-    -- In grid view this strip is part of the grid.
-    if self:isGrid() then return self:onGridTap(pos) end
-    local page = KoboldWidgets.pageBarTarget(pos.y - self.L.y_list - self.L.bar_inset, self:barOpts())
-    if page then self:goToPage(page) end
+    KoboldWidgets.pageBarTap(pos.y - self.L.y_list - self.L.bar_inset, self:barOpts(), function(p) self:goToPage(p) end)
 end
 
 -- A tap in the list: opens the group or book under it. On a book row, the
@@ -2046,6 +2356,7 @@ function KoboldMyBooks:setChoice(field, key, id)
     self[field] = id
     saveChoice(key, id)
     self.page = 1
+    self.pill_page = 1
     if self.group and (field == "filter" or field == "lang" or field == "kind") then
         -- The open author / series / collection shows only what passes the filters.
         self.group = self:findGroup(self.tab, self.group.key) or self.group
@@ -2054,17 +2365,40 @@ function KoboldMyBooks:setChoice(field, key, id)
     self:refresh()
 end
 
+-- "Clear all" of the Sort & Filter sheet: no status, type or language, and no
+-- sort or A-Z / Z-A on Books and Files (the lists of authors, series and so on
+-- always have their A-Z order, which stays). One redraw for all of it.
+function KoboldMyBooks:clearSortAndFilters()
+    self.filter, self.lang, self.kind = "all", nil, nil
+    saveChoice(FILTER_KEY, "all")
+    saveChoice(LANG_KEY, nil)
+    saveChoice(TYPE_KEY, nil)
+    if self.tab == "books" or self.tab == "files" or self.group then
+        self.sort, self.alpha = nil, nil
+        saveChoice(SORT_KEY, nil)
+        saveChoice(ALPHA_KEY, nil)
+    end
+    self.page = 1
+    self.pill_page = 1
+    if self.group then
+        self.group = self:findGroup(self.tab, self.group.key) or self.group
+    end
+    self:applyList()
+    self:refresh()
+end
+
 -- The adjust button: the same View sheet as Home. The Books tab has all of it;
 -- the Authors, Series and Collections lists have Grid / List and A-Z / Z-A;
--- inside a group only Grid / List. Status, Type and Language narrow the books
--- of every tab but Files (see filtersApply); what is chosen shows as black
--- pills under the tabs.
+-- inside a group (a collection, series, author) the books have Sort and
+-- A-Z / Z-A too. Status, Type and Language narrow the books
+-- of every tab, Files too (see filtersApply); what is chosen shows as black
+-- pills under the tabs. Files has Sort and A-Z / Z-A as the Books tab does.
 function KoboldMyBooks:showViewDialog()
     local layout = {
         selected = self.view,
         on_pick = function(id) self:setChoice("view", VIEW_KEY, id) end,
     }
-    local o = { layout = layout }
+    local o = { layout = layout, on_clear = function() self:clearSortAndFilters() end }
     if self:filtersApply() then
         -- no status chosen is the filter "all"
         o.status = {
@@ -2080,7 +2414,7 @@ function KoboldMyBooks:showViewDialog()
             on_pick = function(id) self:setChoice("lang", LANG_KEY, id) end,
         }
     end
-    if self.tab == "books" then
+    if self.tab == "books" or self.tab == "files" or self.group then
         o.sort  = { selected = self.sort,  on_pick = function(id) self:setChoice("sort", SORT_KEY, id) end }
         o.alpha = { selected = self.alpha, on_pick = function(id) self:setChoice("alpha", ALPHA_KEY, id) end }
     elseif self:showsGroups() then

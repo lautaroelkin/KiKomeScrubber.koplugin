@@ -162,6 +162,10 @@ function HomeCurrent.build(o)
 
     local title_face = KoboldWidgets.face(20)
     local info_gap = U(4)
+    -- The pager of the Top of Home modes (o.pager_w) sits at the top right
+    -- corner, level with the first row of text: that row (the series, or the
+    -- title when there is none) stops before it.
+    local first_w = text_w - ((o.pager_w and o.pager_w > 0) and (o.pager_w + U(12)) or 0)
 
     -- The text column for one variant v = { series, title_lines, authors }.
     local function buildInfo(v)
@@ -170,21 +174,22 @@ function HomeCurrent.build(o)
             -- the series: plain text above the title, in the secondary font
             col[#col + 1] = TextWidget:new{
                 text = series, face = KoboldWidgets.secondaryFace(15),
-                fgcolor = KoboldWidgets.subtitleColor(), max_width = text_w,
+                fgcolor = KoboldWidgets.subtitleColor(), max_width = first_w,
             }
             col[#col + 1] = VerticalSpan:new{ width = U(4) }
         end
         -- the title, cut to that many lines with "..." at the end
+        local tw = (v.series and series) and text_w or first_w  -- no series: the title is the first row
         local probe = TextBoxWidget:new{
-            text = "A" .. ("\nA"):rep(v.title_lines - 1), face = title_face, bold = true, width = text_w,
+            text = "A" .. ("\nA"):rep(v.title_lines - 1), face = title_face, bold = true, width = tw,
         }
         local max_h = probe:getSize().h
         probe:free()
-        local tb = TextBoxWidget:new{ text = title, face = title_face, bold = true, width = text_w }
+        local tb = TextBoxWidget:new{ text = title, face = title_face, bold = true, width = tw }
         if tb:getSize().h > max_h then
             tb:free()
             tb = TextBoxWidget:new{
-                text = title, face = title_face, bold = true, width = text_w,
+                text = title, face = title_face, bold = true, width = tw,
                 height = max_h, height_overflow_show_ellipsis = true,
             }
         end
@@ -226,10 +231,11 @@ function HomeCurrent.build(o)
         { series = false, title_lines = 1, authors = true },
         { series = false, title_lines = 1, authors = false },
     }
-    local info_col
+    local info_col, chosen
     for _i, v in ipairs(VARIANTS) do
         if info_col and info_col.free then pcall(function() info_col:free() end) end
         info_col = buildInfo(v)
+        chosen = v
         if info_col:getSize().h <= avail then break end
     end
     local info_h = info_col:getSize().h
@@ -370,7 +376,17 @@ function HomeCurrent.build(o)
         HorizontalSpan:new{ width = gap_h },
         right,
     })
-    return card, hits
+    -- Where the first row of text is (relative to the card), for the pager of the
+    -- Top of Home modes to be level with it: the series when there is one.
+    local first_h
+    if chosen and chosen.series and series then
+        first_h = info_col[1]:getSize().h
+    else
+        local line = TextWidget:new{ text = "Ag", face = title_face, bold = true }
+        first_h = line:getSize().h
+        line:free()
+    end
+    return card, hits, { y = top_off, h = first_h }
 end
 
 return HomeCurrent

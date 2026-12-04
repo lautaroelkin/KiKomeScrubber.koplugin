@@ -523,9 +523,42 @@ function KoboldWidgets.chevronDown(size)
     return KoboldWidgets.icon("chevron.up", size, { rotation = 180 })
 end
 
+-- An arrow of the side page bar: a filled triangle. Black when the page can
+-- turn that way, grey when it cannot (first / last page, or a single page).
+-- While it is pressed (see pageBarTap) it is a white triangle on a small black square.
+local BarArrow = Widget:extend{ w = 0, h = 0, up = true, enabled = true, pressed = false }
+
+function BarArrow:getSize() return Geom:new{ w = self.w, h = self.h } end
+
+function BarArrow:paintTo(bb, x, y)
+    self.dimen = Geom:new{ x = x, y = y, w = self.w, h = self.h }
+    local cx, cy = x + math.floor(self.w / 2), y + math.floor(self.h / 2)
+    local tw, th = Screen:scaleBySize(16), Screen:scaleBySize(10)
+    local color = self.enabled and Blitbuffer.COLOR_BLACK or Blitbuffer.COLOR_GRAY
+    if self.pressed then
+        -- a small black square behind the white triangle
+        local d = math.min(Screen:scaleBySize(20), self.w, self.h)
+        bb:paintRect(cx - math.floor(d / 2), cy - math.floor(d / 2), d, d, Blitbuffer.COLOR_BLACK)
+        color = Blitbuffer.COLOR_WHITE
+    end
+    local top = cy - math.floor(th / 2)
+    for i = 0, th - 1 do
+        local k = self.up and i or (th - 1 - i)
+        local rw = math.max(1, math.floor(tw * (k + 1) / th + 0.5))
+        bb:paintRect(cx - math.floor(rw / 2), top + i, rw, 1, color)
+    end
+end
+
+function BarArrow:free() end
+
+-- The arrows of the bar drawn last (there is one bar on screen at a time):
+-- pageBarTap needs them to show the press.
+local last_arrows = nil
+
 -- Side page bar that makes paged lists read like scrolling ones: an up
 -- arrow, a track with a thumb showing where the current page sits, and a
--- down arrow. With a single page only a faint track is drawn.
+-- down arrow (filled triangles, grey when that way is not possible). With a
+-- single page only a faint track is drawn and both arrows are grey.
 --   opts = { w = column width, h = bar height, page, pages, arrow = size }
 -- Exactly w x h.
 function KoboldWidgets.pageBar(opts)
@@ -564,17 +597,10 @@ function KoboldWidgets.pageBar(opts)
             },
         }
     end
-    local function arrowCell(icon)
-        return CenterContainer:new{
-            dimen = Geom:new{ w = w, h = arrow },
-            multi and icon or HorizontalSpan:new{ width = arrow },
-        }
-    end
-    return VerticalGroup:new{
-        arrowCell(KoboldWidgets.icon("chevron.up", arrow)),
-        track,
-        arrowCell(KoboldWidgets.chevronDown(arrow)),
-    }
+    local up = BarArrow:new{ w = w, h = arrow, up = true, enabled = multi and opts.page > 1 }
+    local down = BarArrow:new{ w = w, h = arrow, up = false, enabled = multi and opts.page < opts.pages }
+    last_arrows = { up = up, down = down, sig = opts.page .. ":" .. opts.pages .. ":" .. h }
+    return VerticalGroup:new{ up, track, down }
 end
 
 -- Page a tap on a pageBar asks for: `y` is measured from the bar's top. The
@@ -586,6 +612,33 @@ function KoboldWidgets.pageBarTarget(y, opts)
     if y >= opts.h - opts.arrow then return opts.page + 1 end
     local frac = (y - opts.arrow) / math.max(opts.h - 2 * opts.arrow, 1)
     return math.floor(frac * opts.pages) + 1
+end
+
+-- A tap on a pageBar, with the press shown: `y` is measured from the bar's
+-- top, `goTo(page)` turns the page. A tap on an arrow that can turn shows it
+-- pressed for a moment (a white triangle on a small black square) and only then turns
+-- the page; a tap on the track jumps at once. Nothing happens when the arrow
+-- is grey (that way is not possible).
+function KoboldWidgets.pageBarTap(y, opts, goTo)
+    local page = KoboldWidgets.pageBarTarget(y, opts)
+    if not page or page < 1 or page > opts.pages or page == opts.page then return end
+    local arrow
+    -- (only when these are the arrows of this bar: a screen under another one
+    -- keeps the bar it drew, not the last one drawn)
+    local mine = last_arrows and last_arrows.sig == (opts.page .. ":" .. opts.pages .. ":" .. opts.h)
+    if mine and y < opts.arrow then arrow = last_arrows.up
+    elseif mine and y >= opts.h - opts.arrow then arrow = last_arrows.down end
+    if not (arrow and arrow.dimen) then
+        goTo(page)
+        return
+    end
+    arrow.pressed = true
+    local region = arrow.dimen
+    UIManager:setDirty("all", function() return "fast", region end)
+    UIManager:scheduleIn(0.12, function()
+        arrow.pressed = false
+        goTo(page)
+    end)
 end
 
 -- Page for a finger dragging along a pageBar: the thumb follows the finger,
@@ -889,10 +942,12 @@ function StatusDots:init()
         self.thick = math.max(self.thin + 1, Screen:scaleBySize(4))
         self.dimen = Geom:new{ x = 0, y = 0, w = self.count * self.seg_w + (self.count - 1) * self.gap, h = self.thick }
     else
-        self.d = Screen:scaleBySize(8)                      -- ring diameter / pill height
-        self.pill_w = math.max(self.d * 2, Screen:scaleBySize(18))
+        -- (`small`: the marks of the pager of the Top of Home, tight, as the
+        -- modes may be many)
+        self.d = Screen:scaleBySize(self.small and 5 or 8)  -- ring diameter / pill height
+        self.pill_w = math.max(self.d * 2, Screen:scaleBySize(self.small and 10 or 18))
         self.border = math.max(1, Screen:scaleBySize(1))    -- ring line thickness
-        self.gap = Screen:scaleBySize(7)
+        self.gap = Screen:scaleBySize(self.small and 4 or 7)
         self.dimen = Geom:new{ x = 0, y = 0,
             w = (self.count - 1) * (self.d + self.gap) + self.pill_w, h = self.d }
     end
@@ -931,6 +986,55 @@ function StatusDots:paintTo(bb, x, y)
 end
 
 function StatusDots:free() end
+
+-- The pager of the Top of Home modes, drawn inside the top of Home (at its
+-- top right corner, see home.lua), not in the status bar: a thin chevron on
+-- each side of the marks (one per mode). A chevron is dark when there is a
+-- mode that way and light grey when there is not (first / last mode).
+local TopPager = Widget:extend{ count = 2, current = 1 }
+
+function TopPager:init()
+    self.dots = StatusDots:new{ count = self.count, current = self.current, small = true }
+    local ds = self.dots:getSize()
+    self.chev_h = Screen:scaleBySize(10)
+    self.chev_w = math.floor(self.chev_h / 2)
+    self.stroke = math.max(2, Screen:scaleBySize(1.5))
+    self.gap = Screen:scaleBySize(6)
+    self.dimen = Geom:new{ x = 0, y = 0,
+        w = 2 * self.chev_w + self.stroke + 2 * self.gap + ds.w,
+        h = math.max(self.chev_h + self.stroke, ds.h) }
+end
+
+function TopPager:getSize() return self.dimen end
+
+function TopPager:paintTo(bb, x, y)
+    self.dimen.x, self.dimen.y = x, y
+    local ds = self.dots:getSize()
+    local cy = y + math.floor(self.dimen.h / 2)
+    local half, t = math.floor(self.chev_h / 2), self.stroke
+    local on, off = Blitbuffer.Color8(0x55), Blitbuffer.COLOR_LIGHT_GRAY
+    -- left chevron "<": the tip is at the left
+    local lc = (self.current > 1) and on or off
+    for i = 0, half do
+        bb:paintRect(x + i, cy - i - math.floor(t / 2), t, t, lc)
+        bb:paintRect(x + i, cy + i - math.floor(t / 2), t, t, lc)
+    end
+    -- the marks
+    self.dots:paintTo(bb, x + self.chev_w + t + self.gap, y + math.floor((self.dimen.h - ds.h) / 2))
+    -- right chevron ">": the tip is at the right
+    local rc = (self.current < self.count) and on or off
+    local rx = x + self.dimen.w - t
+    for i = 0, half do
+        bb:paintRect(rx - i, cy - i - math.floor(t / 2), t, t, rc)
+        bb:paintRect(rx - i, cy + i - math.floor(t / 2), t, t, rc)
+    end
+end
+
+function TopPager:free() self.dots:free() end
+
+function KoboldWidgets.topPager(count, current)
+    return TopPager:new{ count = count, current = current or 1 }
+end
 
 -- Shared top status bar: the clock on the left (time, or time and date, as
 -- chosen in Settings), optional centered page dots, then contrast, Wi-Fi,

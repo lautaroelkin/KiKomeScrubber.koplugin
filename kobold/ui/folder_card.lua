@@ -86,24 +86,41 @@ function FolderCard:init()
     local name_h = self.name_widget:getSize().h
     self.header_h = math.max(math.floor(card_h * 0.26), name_h + 2 * U(6))
 
-    -- the pill: the icon, then the number of books
+    -- the pill: the icon, then the number of books. It must fit inside the
+    -- card with the same margin the name has at the left, so on a narrow card
+    -- (many columns, or a small cover) the icon, the gaps and the number
+    -- shrink until it does, instead of running into the card's right edge.
     local count = tonumber(self.count) or 0
     local label = count > 999 and "999+" or tostring(count)
-    local icon = OptionSheet.iconWidget(self.icon_name, U(18), Blitbuffer.COLOR_BLACK)
-    local num = TextWidget:new{
-        text = label, face = KoboldWidgets.face(13), bold = true,
-        fgcolor = Blitbuffer.COLOR_BLACK,
-    }
-    local row = HorizontalGroup:new{ align = "center", icon, HorizontalSpan:new{ width = U(5) }, num }
-    local pad_y = U(3)
-    self.pill = FrameContainer:new{
-        bordersize = border, color = Blitbuffer.COLOR_DARK_GRAY,
-        margin = 0, padding = 0,
-        padding_left = U(8), padding_right = U(10), padding_top = pad_y, padding_bottom = pad_y,
-        radius = self.rounded and math.floor((row:getSize().h + 2 * pad_y + 2 * border) / 2) or 0,
-        background = Blitbuffer.COLOR_WHITE,
-        row,
-    }
+    local border = self.lw
+    local max_pill_w = math.max(U(24), w - 2 * self.pad - 2 * self.lw)
+    local function makePill(scale)
+        local function s(n) return math.max(1, math.floor(U(n) * scale)) end
+        local icon = OptionSheet.iconWidget(self.icon_name, math.max(U(10), s(18)), Blitbuffer.COLOR_BLACK)
+        local num = TextWidget:new{
+            text = label, face = KoboldWidgets.face(scale < 0.8 and 11 or 13), bold = true,
+            fgcolor = Blitbuffer.COLOR_BLACK,
+        }
+        local row = HorizontalGroup:new{ align = "center", icon, HorizontalSpan:new{ width = s(5) }, num }
+        local pad_y = s(3)
+        local pill = FrameContainer:new{
+            bordersize = border, color = Blitbuffer.COLOR_DARK_GRAY,
+            margin = 0, padding = 0,
+            padding_left = s(8), padding_right = s(10), padding_top = pad_y, padding_bottom = pad_y,
+            radius = self.rounded and math.floor((row:getSize().h + 2 * pad_y + 2 * border) / 2) or 0,
+            background = Blitbuffer.COLOR_WHITE,
+            row,
+        }
+        return pill, icon, num
+    end
+    local scale = 1
+    local pill, icon, num = makePill(scale)
+    while pill:getSize().w > max_pill_w and scale > 0.45 do
+        pill:free()
+        scale = scale - 0.1
+        pill, icon, num = makePill(scale)
+    end
+    self.pill = pill
 end
 
 function FolderCard:getSize()

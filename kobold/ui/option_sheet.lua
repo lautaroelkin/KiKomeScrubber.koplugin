@@ -148,6 +148,7 @@ local Sheet = InputContainer:extend{
     corner = nil,   -- radius of the top corners
     bottom_corner = nil,  -- radius of the bottom corners when anchored to a window
     on_close = nil,       -- runs once when the sheet goes away
+    on_clear = nil,       -- "Clear all" at the right of the title (see OptionSheet.show)
 }
 
 function Sheet:init()
@@ -181,6 +182,38 @@ function Sheet:release()
     end
 end
 
+-- True when a toggle row (or a column of one) has a choice on.
+function Sheet:hasSelection()
+    local function chosen(src) return src.toggle and src.selected ~= nil end
+    for _i, row in ipairs(self.rows) do
+        if row.cols then
+            for _j, col in ipairs(row.cols) do
+                if chosen(col) then return true end
+            end
+        elseif chosen(row) then
+            return true
+        end
+    end
+    return false
+end
+
+-- "Clear all": every toggle row goes back to no choice, on_clear does the same
+-- to what is behind the sheet (once, not once per row), and the sheet is drawn
+-- again with nothing chosen.
+function Sheet:clearAll()
+    local function reset(src) if src.toggle then src.selected = nil end end
+    for _i, row in ipairs(self.rows) do
+        if row.cols then
+            for _j, col in ipairs(row.cols) do reset(col) end
+        else
+            reset(row)
+        end
+    end
+    if self.on_clear then self.on_clear() end
+    self:build()
+    UIManager:setDirty(self, "ui", self:region())
+end
+
 function Sheet:build()
     self:release()
     self.widgets, self.chips = {}, {}
@@ -200,6 +233,31 @@ function Sheet:build()
     self.heading = keep(TextWidget:new{ text = self.title, face = KoboldWidgets.face(17), bold = true })
     local center = y + U(61)
     self.heading_pos = { x = inset, y = center - math.floor(self.heading:getSize().h / 2) }
+    -- "Clear all", underlined, at the right end of the title line: only when
+    -- the sheet has an on_clear and some choice of a toggle row is on.
+    -- A section heading marked clear = true (the "Sort & Filter" under "View")
+    -- takes it in the place of the sheet's title.
+    self.clear_btn = nil
+    -- Same size as the headings, so it sits on the line of "Sort & Filter" at the
+    -- same height. A white copy of the text is for the pressed state (a black
+    -- rectangle behind it).
+    local function clearButton(cy)
+        local label = _("Clear all")
+        local text = keep(TextWidget:new{ text = label, face = KoboldWidgets.face(17) })
+        local pressed = keep(TextWidget:new{ text = label, face = KoboldWidgets.face(17), fgcolor = WHITE })
+        local ts = text:getSize()
+        return {
+            w = text, white = pressed, x = w - inset - ts.w, y = cy - math.floor(ts.h / 2),
+            tw = ts.w, th = ts.h,
+        }
+    end
+    local heading_hosts = false
+    for _i, row in ipairs(self.rows) do
+        if row.heading and row.clear then heading_hosts = true end
+    end
+    if self.on_clear and not heading_hosts and self:hasSelection() then
+        self.clear_btn = clearButton(center)
+    end
     local rule_y = center + U(24)
     self.rule = { x = U(17.5), y = rule_y, w = w - 2 * U(17.5), h = math.max(1, U(2)) }
     y = rule_y + self.rule.h + U(13)
@@ -263,6 +321,9 @@ function Sheet:build()
             -- a section heading: bold title over a rule, like the sheet's own
             local hw = keep(TextWidget:new{ text = row.heading, face = KoboldWidgets.face(17), bold = true })
             local hc = y + U(26)
+            if row.clear and self.on_clear and self:hasSelection() then
+                self.clear_btn = clearButton(hc)
+            end
             local hrule_y = hc + U(24)
             self.heads[#self.heads + 1] = {
                 w = hw, x = inset, y = hc - math.floor(hw:getSize().h / 2), rule_y = hrule_y,
@@ -343,6 +404,20 @@ function Sheet:paintTo(bb, x, y)
         top + U(21) - math.floor(self.chevron_size / 2))
     bb:paintRect(x + self.rule.x, top + self.rule.y, self.rule.w, self.rule.h, C_RULE)
     self.heading:paintTo(bb, x + self.heading_pos.x, top + self.heading_pos.y)
+    local cb = self.clear_btn
+    if cb then
+        local ul = math.max(1, U(1))
+        if self.clear_pressed then
+            -- tapped: a black rectangle (square corners) behind the text, which turns white
+            local px, py = U(12), U(5)
+            bb:paintRect(x + cb.x - px, top + cb.y - py, cb.tw + 2 * px, cb.th + ul + U(1) + 2 * py, BLACK)
+            cb.white:paintTo(bb, x + cb.x, top + cb.y)
+            bb:paintRect(x + cb.x, top + cb.y + cb.th + U(1), cb.tw, ul, WHITE)
+        else
+            cb.w:paintTo(bb, x + cb.x, top + cb.y)
+            bb:paintRect(x + cb.x, top + cb.y + cb.th + U(1), cb.tw, ul, BLACK)
+        end
+    end
     for _i, hd in ipairs(self.heads or {}) do
         bb:paintRect(x + self.rule.x, top + hd.rule_y, self.rule.w, self.rule.h, C_RULE)
         hd.w:paintTo(bb, x + hd.x, top + hd.y)
@@ -381,6 +456,19 @@ end
 
 function Sheet:onTapSheet(_ev, ges)
     local pos = ges.pos
+    local cb = self.clear_btn
+    if cb and pos.x >= self.left + cb.x - U(16) and pos.x < self.left + self.width
+        and pos.y >= self.top + cb.y - U(14) and pos.y < self.top + cb.y + cb.th + U(14) then
+        if self.clear_pressed then return true end
+        -- the button turns black for a moment, then everything is cleared
+        self.clear_pressed = true
+        UIManager:setDirty(self, "ui", self:region())
+        UIManager:scheduleIn(0.15, function()
+            self.clear_pressed = false
+            self:clearAll()
+        end)
+        return true
+    end
     -- a tap outside the sheet, or on its handle, closes it
     if pos.y < self.top + U(42) or pos.x < self.left or pos.x >= self.left + self.width then
         return self:dismiss()
@@ -437,10 +525,13 @@ end
 -- the top of this file), and opts.rows: a list of
 --   { label?, options = { {id, label, icon?}, ... }, selected = id,
 --     on_pick = function(id) end, close? = true, toggle? = true }
--- or a section heading: { heading = "Sort & Filter" }
+-- or a section heading: { heading = "Sort & Filter", clear = true? }
 -- or several choices side by side: { cols = { <row>, <row> } }, each with its own
 -- label (they stack when they do not fit on one line)
 -- toggle: tapping the chosen option again clears it; on_pick receives nil.
+-- opts.on_clear (optional): shows "Clear all", underlined, at the right of the
+-- title (or of a heading row with clear = true) while a toggle row has a choice on; tapping it clears every toggle row
+-- and calls on_clear once (it clears what the choices changed behind the sheet).
 -- Without rows, a single row can be given as opts.options / opts.selected / opts.on_pick.
 function OptionSheet.show(opts)
     local rows = opts.rows or {
@@ -449,7 +540,7 @@ function OptionSheet.show(opts)
     local sheet = Sheet:new{
         title = opts.title or _("Options"), rows = rows,
         anchor = opts.anchor, corner = opts.radius, bottom_corner = opts.bottom_radius,
-        on_close = opts.on_close,
+        on_close = opts.on_close, on_clear = opts.on_clear,
     }
     -- The screen behind is darkened (a layer of its own under the sheet, see
     -- dim.lua), then the sheet is shown with its own area, not the whole
