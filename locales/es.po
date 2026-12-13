@@ -733,6 +733,12 @@ msgstr "Este libro está aquí"
 msgid "View Details"
 msgstr "Ver detalles"
 
+msgid "View Annotations"
+msgstr "Ver anotaciones"
+
+msgid "Collection"
+msgstr "Colección"
+
 msgid "Edit book"
 msgstr "Editar libro"
 
@@ -2326,3 +2332,252 @@ msgstr "No hay nada aquí."
 
 msgid "No results for “%s”."
 msgstr "Sin resultados para “%s”."
+
+msgid "1 series"
+msgstr "1 serie"
+
+msgid " series"
+msgstr " series"
+
+msgid "1 author"
+msgstr "1 autor"
+
+msgid " authors"
+msgstr " autores"
+
+msgid "1 genre"
+msgstr "1 género"
+
+msgid " genres"
+msgstr " géneros"
+
+msgid "Configure your shelves"
+msgstr "Configura tus estantes"
+
+msgid "Wi-Fi"
+msgstr "Wi-Fi"
+
+msgid "Bluetooth"
+msgstr "Bluetooth"
+
+msgid "Quick settings"
+msgstr "Ajustes rápidos"
+
+msgid "At least one page must stay on."
+msgstr "Al menos una página tiene que quedar activada."
+
+msgid "Open KOReader's menu to see it. Swipe to the side to change page."
+msgstr "Abrí el menú de KOReader para verlo. Deslizá hacia el costado para cambiar de página."
+
+msgid "The first page that is on is where the Action center opens. The actions it shows are chosen in Actions Manager."
+msgstr "La primera página activada es donde se abre el Centro de acciones. Las acciones que muestra se eligen en Gestor de acciones."
+
+msgid "Actions that switch something on or off show whether it is on."
+msgstr "Las acciones que prenden o apagan algo muestran si está prendido."
+
+msgid "The Action center is off. Turn it on in Settings > Action center to see these actions."
+msgstr "El Centro de acciones está apagado. Activalo en Ajustes > Centro de acciones para ver estas acciones."
+
+msgid "Hide KOReader menu"
+msgstr "Ocultar el menú de KOReader"
+
+msgid "The same as the Hide button of Quick settings. It works even with that page off. The menus take it the next time they open."
+msgstr "Es lo mismo que el botón Hide de Ajustes rápidos. Funciona aunque esa página esté apagada. Los menús lo toman la próxima vez que se abran."
+
+msgid "When tapped"
+msgstr "Al tocar"
+
+msgid "Run it"
+msgstr "Ejecutarla"
+
+msgid "What happens when you tap this action: run it, or show a menu with what it runs."
+msgstr "Qué pasa al tocar esta acción: ejecutarla, o mostrar un menú con lo que ejecuta."
+
+msgid "%d day"
+msgstr "%d día"
+
+msgid "%d days"
+msgstr "%d días"
+
+msgid "Last 30 days"
+msgstr "Últimos 30 días"
+
+msgid "Last 12 months"
+msgstr "Últimos 12 meses"
+
+msgid "vs the previous 7 days"
+msgstr "frente a los 7 días anteriores"
+
+msgid "vs the previous 30 days"
+msgstr "frente a los 30 días anteriores"
+
+msgid "vs the previous 12 months"
+msgstr "frente a los 12 meses anteriores"
+
+msgid "Nothing to show yet."
+msgstr "Todavía no hay nada para mostrar."
+
+msgid "Days read"
+msgstr "Días de lectura"
+
+msgid "Reading time"
+msgstr "Tiempo de lectura"
+
+msgid "%s / month"
+msgstr "%s / mes"
+
+msgid "%s / day"
+msgstr "%s / día"
+
+msgid "Less"
+msgstr "Menos"
+
+msgid "More"
+msgstr "Más"
+
+msgid "Consistency"
+msgstr "Constancia"
+
+msgid "Current streak"
+msgstr "Racha actual"
+
+msgid "Longest streak"
+msgstr "Racha más larga"
+
+msgid "Most at %s"
+msgstr "Más a las %s"
+
+msgid "When you read"
+msgstr "Cuándo lees"
+
+msgid "Most read"
+msgstr "Más leídos"
+
+msgid "No reading in this period."
+msgstr "Sin lectura en este período."
+
+msgid "Since %s"
+msgstr "Desde %s"
+
+msgid "All time"
+msgstr "Total"
+
+msgid "Books finished"
+msgstr "Libros terminados"
+
+msgid "Not started"
+msgstr "Sin empezar"
+
+msgid "Week"
+msgstr "Semana"
+
+msgid "There are no reading statistics yet. Read a little with KOReader's Reading statistics turned on and they will show here."
+msgstr "Todavía no hay estadísticas de lectura. Lee un poco con las estadísticas de lectura de KOReader activadas y aparecerán aquí."
+
+msgid "%d page"
+msgstr "%d página"
+
+msgid "%d pages"
+msgstr "%d páginas"
+
+msgid "At %s"
+msgstr "A las %s"
+
+msgid "Early bird"
+msgstr "Madrugador"
+
+msgid "Morning reader"
+msgstr "Lector matutino"
+
+msgid "Afternoon reader"
+msgstr "Lector de tarde"
+
+msgid "Evening reader"
+msgstr "Lector del atardecer"
+
+msgid "Night owl"
+msgstr "Lector nocturno"
+
+msgid "Favorite day"
+msgstr "Día favorito"
+
+msgid "Top authors"
+msgstr "Autores favoritos"
+
+msgid "No authors yet"
+msgstr "Todavía no hay autores"
+
+msgid "Most reading at %s"
+msgstr "Más lectura a las %s"
+
+msgid "%d%% of your reading"
+msgstr "%d%% de tu lectura"
+
+msgid "KiKome: Statistics"
+msgstr "KiKome: Estadísticas"
+
+msgid "KiKome: Home"
+msgstr "KiKome: Inicio"
+
+msgid "KiKome: Library"
+msgstr "KiKome: Biblioteca"
+
+msgid "KiKome: Book Details"
+msgstr "KiKome: Detalles del libro"
+
+msgid "KiKome: Settings"
+msgstr "KiKome: Ajustes"
+
+msgid "Goals"
+msgstr "Metas"
+
+msgid "Daily goal"
+msgstr "Meta diaria"
+
+msgid "Yearly goal"
+msgstr "Meta anual"
+
+msgid "Goal reached"
+msgstr "Meta cumplida"
+
+msgid "%s of %s"
+msgstr "%s de %s"
+
+msgid "%s to go"
+msgstr "Faltan %s"
+
+msgid "Books in %d"
+msgstr "Libros en %d"
+
+msgid "%d ahead of pace"
+msgstr "%d por delante del ritmo"
+
+msgid "%d behind pace"
+msgstr "%d por detrás del ritmo"
+
+msgid "On pace"
+msgstr "Al ritmo"
+
+msgid "%d books"
+msgstr "%d libros"
+
+msgid "Other…"
+msgstr "Otro…"
+
+msgid "Daily goal (minutes)"
+msgstr "Meta diaria (minutos)"
+
+msgid "Yearly goal (books)"
+msgstr "Meta anual (libros)"
+
+msgid "Enter a number from %d to %d."
+msgstr "Escribí un número del %d al %d."
+
+msgid "Finished in %d"
+msgstr "Terminados en %d"
+
+msgid "No books finished in %d yet."
+msgstr "Todavía no terminaste ningún libro en %d."
+
+msgid "%s today"
+msgstr "%s hoy"
