@@ -22,6 +22,9 @@ local DEFAULT_ACTION = "stats_calendar_view"  -- a KOReader action id
 
 local DEFAULTS = {
     cover_rows = 5,
+    -- Goals in the statistics (see ui/general_stats.lua): minutes to read a day, books to finish in a year.
+    goal_daily_min     = 30,
+    goal_year_books    = 12,
     -- Home reading stats. Each line is a preset stat or custom text, with its
     -- own tap action. Line 2 shows only when Continue Reading wraps.
     stats_line1_kind   = "stat",         -- "stat" or "text"
@@ -36,7 +39,8 @@ local DEFAULTS = {
     battery            = "fill",         -- "fill" or "percent"
     -- The top of Home (Settings > Home > Top of Home): "recent" is the row of recent
     -- books, "current" one card with the book being read (see ui/home_current.lua),
-    -- "clock" the time with a line from a book that mentions it (see ui/home_clock.lua).
+    -- "clock" the time with a line from a book that mentions it (see ui/home_clock.lua),
+    -- "goal" the daily goal with the last 7 days and the streak (see ui/home_goal.lua; off by default).
     home_top           = "recent",
     -- Status bar clock (see data/clock.lua). The 12 / 24-hour choice is not
     -- here: the clock follows KOReader's own setting.
@@ -104,9 +108,10 @@ function KoboldPrefs.resetAll()
     revision = revision + 1
 end
 
--- Top of Home views: ordered list of { id = "recent"|"current"|"clock", enabled = bool }.
-local HOME_TOP_ORDER = { "recent", "current", "clock" }
-local HOME_TOP_VALID = { recent = true, current = true, clock = true }
+-- Top of Home views: ordered list of { id = "recent"|"current"|"clock"|"goal", enabled = bool }.
+-- A view that is not in the saved list yet (a new one) is added at the end, turned off.
+local HOME_TOP_ORDER = { "recent", "current", "clock", "goal" }
+local HOME_TOP_VALID = { recent = true, current = true, clock = true, goal = true }
 
 function KoboldPrefs.homeTopList()
     local t = all()

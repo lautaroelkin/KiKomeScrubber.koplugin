@@ -292,4 +292,56 @@ function KoboldCovers.prepareAll(files)
     return #list
 end
 
+-- Reads the covers of `jobs` ({ { file, w, h }, ... }, in the order they are wanted) into the memory
+-- cache in small batches, the way the cover browser's own preload works: a batch is at most
+-- `max_per_batch` covers (4) or `budget` seconds of work (0.03), whichever comes first, and the next
+-- one starts a moment later, so a tap is handled between batches instead of waiting for all the
+-- covers. The FIRST batch runs now, so call this after the screen has been painted.
+--   opts.should_stop()      true when the work is not wanted any more (checked before each batch)
+--   opts.on_loaded(file)    after each cover, done or not (a book without a cover counts)
+--   opts.on_done()          once, after the last one (not after a stop)
+-- Returns { cancel = fn }.
+local WARM_PER_BATCH = 4
+local WARM_BUDGET_S = 0.03
+local WARM_TICK_S = 0.02
+
+function KoboldCovers.warm(jobs, opts)
+    opts = opts or {}
+    local max_per_batch = opts.max_per_batch or WARM_PER_BATCH
+    local budget = opts.budget or WARM_BUDGET_S
+    local handle = { cancelled = false }
+    local index = 1
+
+    local function step()
+        if handle.cancelled then return end
+        if opts.should_stop and opts.should_stop() then
+            handle.cancelled = true
+            return
+        end
+        local started = os.clock()
+        local in_batch = 0
+        while index <= #jobs do
+            local job = jobs[index]
+            index = index + 1
+            pcall(KoboldCovers.get, job.file, job.w, job.h)
+            if opts.on_loaded then pcall(opts.on_loaded, job.file) end
+            in_batch = in_batch + 1
+            if in_batch >= max_per_batch or os.clock() - started >= budget then break end
+        end
+        if index <= #jobs then
+            UIManager:scheduleIn(WARM_TICK_S, step)
+        elseif opts.on_done then
+            pcall(opts.on_done)
+        end
+    end
+
+    handle.cancel = function() handle.cancelled = true end
+    if #jobs == 0 then
+        if opts.on_done then pcall(opts.on_done) end
+        return handle
+    end
+    step()
+    return handle
+end
+
 return KoboldCovers

@@ -1,5 +1,10 @@
 -- kobold/data/library.lua — Kobold
 -- Library scanning and sidecar reads. Builds no widgets.
+--
+-- Sidecar reads are remembered twice: in memory (docinfo_memo, for this session) and on disk
+-- (kikome_docinfo_cache.lua in KOReader's settings folder, see "Sidecar reads kept on disk"), so
+-- after a restart the library is not parsed book by book again: a book is read from its sidecar
+-- only when the sidecar (or its custom metadata) changed.
 
 local lfs             = require("libs/libkoreader-lfs")
 local KoboldBookInfo  = require("kobold.data.bookinfo")
@@ -271,16 +276,131 @@ end
 -- and the "KOReader changed a book's metadata" event (widgets.lua) all call it,
 -- so a cache added later only has to be added here. The next read starts from
 -- the disk again.
+local forgetDisk   -- set below, after the disk cache is defined
 local FORGET_ON_REFRESH = {
     "kobold.data.booklang", "kobold.data.genres",
     "kobold.data.mybooks", "kobold.data.bookinfo",
 }
 function KoboldLibrary.forgetAll()
     KoboldLibrary.forgetDocInfo()   -- also drops the library scan
+    if forgetDisk then pcall(forgetDisk) end   -- and the sidecar reads kept on disk
     for _i, name in ipairs(FORGET_ON_REFRESH) do
         local ok, mod = pcall(require, name)   -- required late: they require this file
         if ok and type(mod) == "table" and mod.forget then pcall(mod.forget) end
     end
+end
+
+-- ── Sidecar reads kept on disk ─────────────────────────────────────────────
+-- Parsing a book's sidecar (DocSettings:open) is what makes a cold start slow: Library, Home and the
+-- Books card of the statistics read one for every book that was ever opened. The result of each read
+-- is kept in a file with the stamps it was valid for, and used again while they are the same:
+--   stamp  the sidecar's stamp (see sidecarStamp), only a number is kept (a "t..." stamp means that the
+--          change time is unknown, so it is never trusted)
+--   custom the change time of the book's custom_metadata.lua (0 when it has none), because the
+--          corrections made in KOReader's Book information are merged into the read
+-- The file is written a few seconds after the last new read (not on every one) and never read back
+-- by anything else. An entry whose book no longer exists is dropped the first time it is written.
+local DISK_NAME = "kikome_docinfo_cache.lua"
+local DISK_VERSION = 1       -- goes up when getDocInfo reads other things, so old files are ignored
+local DISK_SAVE_DELAY = 10   -- seconds after the last new read
+
+local disk_store             -- the LuaSettings of the file, once opened
+local disk_entries           -- { [file] = { stamp, custom, info } }; nil until loaded
+local disk_dirty = false
+local disk_pruned = false
+local disk_hits, disk_misses = 0, 0
+
+local function diskEntries()
+    if disk_entries then return disk_entries end
+    local t = KoboldPerf.start()
+    disk_entries = {}
+    local ok, entries = pcall(function()
+        local DataStorage = require("datastorage")
+        local LuaSettings = require("luasettings")
+        disk_store = LuaSettings:open(DataStorage:getSettingsDir() .. "/" .. DISK_NAME)
+        if disk_store:readSetting("version") ~= DISK_VERSION then return nil end
+        local saved = disk_store:readSetting("entries")
+        return type(saved) == "table" and saved or nil
+    end)
+    if ok and entries then disk_entries = entries end
+    local n = 0
+    for _file in pairs(disk_entries) do n = n + 1 end
+    KoboldPerf.log("docinfo cache load", t, "entries=%d", n)
+    return disk_entries
+end
+
+-- Change time of the book's custom_metadata.lua (Book information corrections), 0 when it has none.
+local function customStamp(file)
+    local ok_ds, DocSettings = pcall(require, "docsettings")
+    if not ok_ds or not DocSettings or not DocSettings.findCustomMetadataFile then return 0 end
+    local ok, path = pcall(function() return DocSettings:findCustomMetadataFile(file) end)
+    if not ok or not path then return 0 end
+    return lfs.attributes(path, "modification") or 0
+end
+
+local function diskSave()
+    if not disk_dirty or not disk_entries then return end
+    disk_dirty = false
+    local t = KoboldPerf.start()
+    local kept = 0
+    pcall(function()
+        if not disk_pruned then
+            disk_pruned = true
+            for file in pairs(disk_entries) do
+                if lfs.attributes(file, "mode") ~= "file" then disk_entries[file] = nil end
+            end
+        end
+        for _file in pairs(disk_entries) do kept = kept + 1 end
+        if not disk_store then
+            local DataStorage = require("datastorage")
+            disk_store = require("luasettings"):open(DataStorage:getSettingsDir() .. "/" .. DISK_NAME)
+        end
+        disk_store:saveSetting("version", DISK_VERSION)
+        disk_store:saveSetting("entries", disk_entries)
+        disk_store:flush()
+    end)
+    KoboldPerf.log("docinfo cache save", t, "entries=%d hits=%d misses=%d", kept, disk_hits, disk_misses)
+end
+
+-- Writes the file a few seconds from now; every new read pushes it back (one write for a whole
+-- parse of the library, not one per book).
+local function diskQueueSave()
+    local ok_ui, UIManager = pcall(require, "ui/uimanager")
+    if not ok_ui or not UIManager then return end
+    UIManager:unschedule(diskSave)
+    UIManager:scheduleIn(DISK_SAVE_DELAY, diskSave)
+end
+
+-- The remembered read of a book for these stamps, or nil.
+local function diskGet(file, stamp)
+    if type(stamp) ~= "number" then return nil end
+    local e = diskEntries()[file]
+    if type(e) ~= "table" or e.stamp ~= stamp or type(e.info) ~= "table" then
+        disk_misses = disk_misses + 1
+        return nil
+    end
+    if e.custom ~= customStamp(file) then
+        disk_misses = disk_misses + 1
+        return nil
+    end
+    disk_hits = disk_hits + 1
+    return e.info
+end
+
+local function diskPut(file, stamp, info)
+    if type(stamp) ~= "number" or type(info) ~= "table" then return end
+    diskEntries()[file] = { stamp = stamp, custom = customStamp(file), info = info }
+    disk_dirty = true
+    diskQueueSave()
+end
+
+-- Forgets the reads kept on disk (and the file): the next read of every book parses its sidecar.
+forgetDisk = function()
+    diskEntries()
+    disk_entries = {}
+    disk_pruned = true
+    disk_dirty = true
+    diskQueueSave()
 end
 
 function KoboldLibrary.getDocInfoCached(file)
@@ -291,7 +411,12 @@ function KoboldLibrary.getDocInfoCached(file)
     end
     local m = docinfo_memo[file]
     if m and m.stamp == stamp then return m.info end
-    local info = KoboldLibrary.getDocInfo(file)
+    -- not in memory: the read kept on disk if the sidecar has not changed since, else parse it
+    local info = diskGet(file, stamp)
+    if info == nil then
+        info = KoboldLibrary.getDocInfo(file)
+        diskPut(file, stamp, info)
+    end
     docinfo_memo[file] = { stamp = stamp, info = info }
     return info
 end

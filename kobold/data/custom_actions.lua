@@ -158,6 +158,9 @@ local function normalise(e)
         if not c.action then return nil end
         c.value = value(e.value)
     end
+    -- An action with one thing to run runs it when tapped (no mode saved);
+    -- "menu" is the choice of showing a menu with that one thing instead.
+    if c.kind ~= "multi" then c.mode = (e.mode == "menu") and "menu" or nil end
     return c
 end
 
@@ -429,10 +432,19 @@ local function runSequence(c, ui)
     return true
 end
 
+-- The one thing a plain action runs, as a step (to put it in a menu like the
+-- steps of a "multi" action).
+local function ownStep(c)
+    return {
+        kind = c.kind, action = c.action, value = c.value, module = c.module,
+        entry = c.entry, path = c.path, row = c.row, title = c.target or c.name,
+    }
+end
+
 -- mode "menu": a sheet with the actions; the one tapped runs.
-local function showStepMenu(c, ui)
+local function showStepMenu(steps, ui)
     local items = {}
-    for _i, step in ipairs(c.steps) do
+    for _i, step in ipairs(steps) do
         items[#items + 1] = {
             text = stepTitle(step),
             icon = (step.kind == "plugin") and "package" or (step.kind == "menu") and "settings-2" or "play",
@@ -443,14 +455,23 @@ local function showStepMenu(c, ui)
     return true
 end
 
+-- How tapping the action behaves: "menu" (a sheet to tap the one wanted) or
+-- "sequence" (it runs; with several, one after another). Several default to the
+-- menu, one to running.
+function CustomActions.runMode(c)
+    if c.kind == "multi" then return (c.mode == "sequence") and "sequence" or "menu" end
+    return (c.mode == "menu") and "menu" or "sequence"
+end
+
 -- `ui` (optional): the reader, when the action is run from inside a book.
 function CustomActions.run(id, ui)
     local c = CustomActions.get(id)
     if not c then return false end
     if c.kind == "multi" then
         if c.mode == "sequence" then return runSequence(c, ui) end
-        return showStepMenu(c, ui)
+        return showStepMenu(c.steps, ui)
     end
+    if c.mode == "menu" then return showStepMenu({ ownStep(c) }, ui) end
     if c.kind == "action" then
         return require("kobold.ui.actions").run(c.action, ui, c.value)
     end

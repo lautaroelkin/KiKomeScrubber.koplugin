@@ -64,8 +64,8 @@ local FM_ROOTS = { "filemanager_settings", "setting", "tools", "search", "main" 
 
 local ROOT_ICONS = {
     filemanager_settings = "square-library",
-    setting = "settings-2", tools = "tool-case", search = "search",
-    navi = "book-marked", typeset = "type", main = "more",
+    setting = "settings", tools = "wrench", search = "search",
+    navi = "book-marked", typeset = "type", main = "list",
 }
 
 -- KiKome's own tab (the Action center) and tabs that only switch app, with no rows.
