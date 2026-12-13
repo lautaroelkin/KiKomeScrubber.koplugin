@@ -435,11 +435,11 @@ end
 -- turned in steps of 90 degrees, so the turn is done in the SVG itself by
 -- wrapping its drawing in a rotate transform.
 local rotated_svgs = {}
-local function rotatedSvg(name, degrees)
+local function rotatedSvg(name, degrees, src_path)
     local key = name .. "@" .. degrees
     if rotated_svgs[key] ~= nil then return rotated_svgs[key] or nil end
     rotated_svgs[key] = false
-    local src = iconSvgPath(name)
+    local src = src_path or iconSvgPath(name)
     if not src then return nil end
     local ok, out = pcall(function()
         local f = assert(io.open(src, "rb"))
@@ -523,22 +523,58 @@ function KoboldWidgets.chevronDown(size)
     return KoboldWidgets.icon("chevron.up", size, { rotation = 180 })
 end
 
+function KoboldWidgets.chevronLeft(size)
+    return KoboldWidgets.customIcon("chevron-left", size, "chevron.left")
+end
+
+function KoboldWidgets.chevronRight(size)
+    if KoboldWidgets.koboldIcons() then
+        local right_path = KoboldMeta.icon("chevron-right.svg")
+        if right_path and lfs.attributes(right_path, "mode") == "file" then
+            return KoboldWidgets.customIcon("chevron-right", size, "chevron.right")
+        end
+        local left_path = KoboldMeta.icon("chevron-left.svg")
+        if left_path and lfs.attributes(left_path, "mode") == "file" then
+            local turned = rotatedSvg("kobold_chevron-left", 180, left_path)
+            if turned then
+                local ok, widget = pcall(function()
+                    return IconWidget:new{
+                        file = turned, width = size, height = size,
+                        alpha = true, original_in_nightmode = false,
+                    }
+                end)
+                if ok and widget then return widget end
+            end
+        end
+    end
+    return KoboldWidgets.icon("chevron.right", size)
+end
+
+-- Room between an arrow and the track, so the track (and the thumb) never touch the
+-- press square of an arrow. The arrow's zone is its own size plus this gap: taps
+-- in the gap count as taps on the arrow.
+local BAR_GAP = 8
+local function barEdge(arrow) return arrow + Screen:scaleBySize(BAR_GAP) end
+
 -- An arrow of the side page bar: a filled triangle. Black when the page can
 -- turn that way, grey when it cannot (first / last page, or a single page).
--- While it is pressed (see pageBarTap) it is a white triangle on a small black square.
+-- While it is pressed (see pageBarTap) it is a white triangle on a black square.
+-- The zone is `arrow` tall plus the gap toward the track; the glyph sits at the
+-- outer end of it, in the middle of the square, so the square stays inside the zone.
 local BarArrow = Widget:extend{ w = 0, h = 0, up = true, enabled = true, pressed = false }
 
 function BarArrow:getSize() return Geom:new{ w = self.w, h = self.h } end
 
 function BarArrow:paintTo(bb, x, y)
     self.dimen = Geom:new{ x = x, y = y, w = self.w, h = self.h }
-    local cx, cy = x + math.floor(self.w / 2), y + math.floor(self.h / 2)
+    local sq = math.min(Screen:scaleBySize(30), self.w, self.h)
+    local cx = x + math.floor(self.w / 2)
+    local cy = self.up and (y + math.floor(sq / 2)) or (y + self.h - math.ceil(sq / 2))
     local tw, th = Screen:scaleBySize(16), Screen:scaleBySize(10)
     local color = self.enabled and Blitbuffer.COLOR_BLACK or Blitbuffer.COLOR_GRAY
     if self.pressed then
-        -- a small black square behind the white triangle
-        local d = math.min(Screen:scaleBySize(20), self.w, self.h)
-        bb:paintRect(cx - math.floor(d / 2), cy - math.floor(d / 2), d, d, Blitbuffer.COLOR_BLACK)
+        -- a black square behind the white triangle
+        bb:paintRect(cx - math.floor(sq / 2), cy - math.floor(sq / 2), sq, sq, Blitbuffer.COLOR_BLACK)
         color = Blitbuffer.COLOR_WHITE
     end
     local top = cy - math.floor(th / 2)
@@ -566,7 +602,8 @@ function KoboldWidgets.pageBar(opts)
     local line_w  = Screen:scaleBySize(2)
     local thumb_w = Screen:scaleBySize(8)
     local thumb_min_h = Screen:scaleBySize(24)
-    local track_h = h - 2 * arrow
+    local edge = barEdge(arrow)   -- an arrow's zone: the arrow and the gap to the track
+    local track_h = math.max(h - 2 * edge, 1)
     local multi = opts.pages > 1
     local track = OverlapGroup:new{
         dimen = Geom:new{ w = w, h = track_h },
@@ -597,8 +634,8 @@ function KoboldWidgets.pageBar(opts)
             },
         }
     end
-    local up = BarArrow:new{ w = w, h = arrow, up = true, enabled = multi and opts.page > 1 }
-    local down = BarArrow:new{ w = w, h = arrow, up = false, enabled = multi and opts.page < opts.pages }
+    local up = BarArrow:new{ w = w, h = edge, up = true, enabled = multi and opts.page > 1 }
+    local down = BarArrow:new{ w = w, h = edge, up = false, enabled = multi and opts.page < opts.pages }
     last_arrows = { up = up, down = down, sig = opts.page .. ":" .. opts.pages .. ":" .. h }
     return VerticalGroup:new{ up, track, down }
 end
@@ -608,9 +645,10 @@ end
 -- track jumps to the page at that height. nil with a single page.
 function KoboldWidgets.pageBarTarget(y, opts)
     if opts.pages <= 1 then return nil end
-    if y < opts.arrow then return opts.page - 1 end
-    if y >= opts.h - opts.arrow then return opts.page + 1 end
-    local frac = (y - opts.arrow) / math.max(opts.h - 2 * opts.arrow, 1)
+    local edge = barEdge(opts.arrow)
+    if y < edge then return opts.page - 1 end
+    if y >= opts.h - edge then return opts.page + 1 end
+    local frac = (y - edge) / math.max(opts.h - 2 * edge, 1)
     return math.floor(frac * opts.pages) + 1
 end
 
@@ -626,8 +664,9 @@ function KoboldWidgets.pageBarTap(y, opts, goTo)
     -- (only when these are the arrows of this bar: a screen under another one
     -- keeps the bar it drew, not the last one drawn)
     local mine = last_arrows and last_arrows.sig == (opts.page .. ":" .. opts.pages .. ":" .. opts.h)
-    if mine and y < opts.arrow then arrow = last_arrows.up
-    elseif mine and y >= opts.h - opts.arrow then arrow = last_arrows.down end
+    local edge = barEdge(opts.arrow)
+    if mine and y < edge then arrow = last_arrows.up
+    elseif mine and y >= opts.h - edge then arrow = last_arrows.down end
     if not (arrow and arrow.dimen) then
         goTo(page)
         return
@@ -647,10 +686,11 @@ end
 -- track. nil with a single page.
 function KoboldWidgets.pageBarDragTarget(y, opts)
     if opts.pages <= 1 then return nil end
-    local track_h = opts.h - 2 * opts.arrow
+    local edge = barEdge(opts.arrow)
+    local track_h = opts.h - 2 * edge
     local thumb_h = math.max(Screen:scaleBySize(24), math.floor(track_h / opts.pages))
     local span = math.max(track_h - thumb_h, 1)
-    local frac = (y - opts.arrow - thumb_h / 2) / span
+    local frac = (y - edge - thumb_h / 2) / span
     frac = math.max(0, math.min(1, frac))
     return math.floor(frac * (opts.pages - 1) + 0.5) + 1
 end

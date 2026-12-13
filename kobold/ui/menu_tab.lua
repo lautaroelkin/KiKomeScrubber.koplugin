@@ -3,22 +3,26 @@
 -- from the top edge, on Home and inside a book). The other tabs of the menu
 -- stay next to it, so everything else in KOReader is one tap away.
 --
---   Library  ( ) (#) ( ) ( ) >      inside a book: back to Home (icon + the word, in bold); then the actions chosen in
---                                   Settings > Actions Manager > Action center, as round
---                                   buttons (icons only) that scroll when they do not fit
---   [ book you are reading: cover, title, author, progress ]     (swipe it to the side:
---   [ the recent books, the one being read left out ]             a second page, with lines)
---   [ time left in the chapter ]  [notes]            Hide (sliders icon)
+--   [ one of three pages, swipe to the side or tap the lines of the footer ]
 --
--- A round button is black with a white icon when what the action toggles is on (night
--- mode, the frontlight, Wi-Fi, the accelerometer), and grey otherwise, like the tiles of
--- Home. A toggle changes and the menu stays open, so the new
--- state is seen; any other action closes the menu and runs. "Hide KOReader menu" takes
--- every other tab out of the menu (as Zenos' zen mode does) and the button becomes "Show
--- KOReader menu"; turning the Action center off brings them back. On Home the card has a "Read now" pill and tapping it
--- opens the book; inside the book there is no pill (you are there), only the facts,
--- and a "Library" label (icon + bold word) that goes back to Home (what the menu's File browser tab does,
--- which KiKome makes instant).
+--     Controls      quick settings (kobold/ui/controls.lua): tiles (Library, inside a book only, which
+--                   goes back to Home; Wi-Fi; night mode; Settings, which opens the plugin's
+--                   Settings), brightness and warmth sliders, and a last row with the custom actions
+--                   chosen in Settings > Actions Manager > Action center as round buttons (icons
+--                   only; they scroll when they do not fit) and, at the right end, Hide / Show
+--                   KOReader menu
+--     Current book  the book you are reading: cover, title, author, progress, time left in the
+--                   chapter and the notes button
+--     Recent books  the recent books, the one being read left out; tap one to open it
+--
+-- Which pages there are and in what order is chosen in Settings > Action center (data/center_pages.lua);
+-- the first one that is on is where the menu opens. A round button is black with a white icon when what
+-- the action toggles is on (night mode, the frontlight, Wi-Fi, the accelerometer), and grey
+-- otherwise, like the tiles of Home. A toggle changes and the menu stays open, so the new state
+-- is seen; any other action closes the menu and runs. "Hide KOReader menu" takes every other tab
+-- out of the menu (as Zenos' zen mode does) and the button becomes "Show KOReader menu"; turning
+-- the Action center off brings them back. On Home the card has a "Read now" pill and tapping it
+-- opens the book; inside the book there is no pill (you are there), only the facts.
 --
 -- It is off until it is turned on in Settings. KOReader's TouchMenu only knows
 -- lists of rows, so this patches it (once, install()) to draw a tab that holds a
@@ -35,6 +39,7 @@ local Event          = require("ui/event")
 local FocusManager   = require("ui/widget/focusmanager")
 local FrameContainer = require("ui/widget/container/framecontainer")
 local Geom           = require("ui/geometry")
+local GestureRange   = require("ui/gesturerange")
 local TextWidget     = require("ui/widget/textwidget")
 local UIManager      = require("ui/uimanager")
 local VerticalGroup  = require("ui/widget/verticalgroup")
@@ -56,6 +61,7 @@ local function surfaceFor(ui)
     return (ui and ui.document) and "center_docs" or "center"
 end
 local TAB_ID = "kikome_center"
+
 
 local function U(n) return Screen:scaleBySize(n) end
 
@@ -90,6 +96,9 @@ local function stateSig(ui)
     for _i, e in ipairs(entries(ui)) do
         parts[#parts + 1] = e.c.id .. ":" .. (e.on == nil and "-" or (e.on and "1" or "0"))
     end
+    -- and the tiles of the Controls page (Wi-Fi, Bluetooth, night mode, ...)
+    local ok, tiles = pcall(function() return require("kobold.ui.controls").stateSig(ui) end)
+    if ok and tiles then parts[#parts + 1] = "|" .. tiles end
     return table.concat(parts, ",")
 end
 
@@ -105,7 +114,7 @@ end
 -- The card of the book (home_current.lua, with only the "Read now" pill): the same
 -- facts as Home's current book card. Returns the widget and the rects of its parts,
 -- relative to the card.
-local function buildCard(file, w, h, ui, extra)
+local function buildCard(file, w, h, ui)
     local KoboldLibrary = require("kobold.data.library")
     local LibraryShelf = require("kobold.ui.library_shelf")
     local ok, info = pcall(KoboldLibrary.getDocInfoCached, file)
@@ -162,7 +171,7 @@ local function buildCard(file, w, h, ui, extra)
 
     local in_book = (ui and ui.document and ui.document.file == file) and true or false
     return require("kobold.ui.home_current").build{
-        file = file, x = 0, y = 0, w = w, h = h, read_only = true, info_only = in_book, extra = extra, details = true,
+        file = file, x = 0, y = 0, w = w, h = h, read_only = true, info_only = in_book, details = true,
         title = (not meta.pending and meta.title) or fallback_title,
         authors = meta.authors, series = meta.series, series_index = meta.series_index,
         pct = pct, done = done, onhold = onhold,
@@ -417,24 +426,16 @@ function Dots:paintTo(bb, x, y)
     end
 end
 
-local function buildHideButton()
-    local KoboldWidgets = require("kobold.ui.widgets")
-    local OptionSheet = require("kobold.ui.option_sheet")
-    local _ = require("kobold.i18n")
-    local HorizontalGroup = require("ui/widget/horizontalgroup")
-    local HorizontalSpan = require("ui/widget/horizontalspan")
-    local ok, italic = pcall(function() return require("ui/font"):getFace("NotoSans-Italic.ttf", 15) end)
-    local label = TextWidget:new{
-        text = MenuTab.hidden() and _("Show") or _("Hide"),
-        face = (ok and italic) or KoboldWidgets.face(14),
-        fgcolor = BLACK,
-    }
-    return HorizontalGroup:new{
-        align = "center",
-        label,
-        HorizontalSpan:new{ width = U(8) },
-        OptionSheet.iconWidget("adjust", U(18), BLACK),
-    }
+-- The x of the centre of each line when the lines are painted from x0 (the active one is the long one),
+-- to tell which of them a tap is nearest to.
+function Dots:centers(x0)
+    local out, cx = {}, x0
+    for i = 1, self.count do
+        local w = (i == self.current) and self.long_w or self.short_w
+        out[i] = cx + math.floor(w / 2)
+        cx = cx + w + self.gap
+    end
+    return out
 end
 
 -- The books read last, the one being read left out: file names, most recent first.
@@ -458,33 +459,6 @@ local function inside(rect, pos)
     return pos.x >= rect.x and pos.x < rect.x + rect.w and pos.y >= rect.y and pos.y < rect.y + rect.h
 end
 
--- The "Library" label, inside a book: the library icon and the word in bold, with no
--- pill behind them; tapping it goes back to Home. Its width is the one the old pill
--- had (icon + word at size 15 + 18 of padding on each side), so the round buttons
--- at its right stay exactly where they were, even with the word a little bigger.
-local function buildLibraryButton(h)
-    local KoboldWidgets = require("kobold.ui.widgets")
-    local OptionSheet = require("kobold.ui.option_sheet")
-    local _ = require("kobold.i18n")
-    local LeftContainer = require("ui/widget/container/leftcontainer")
-    local HorizontalGroup = require("ui/widget/horizontalgroup")
-    local HorizontalSpan = require("ui/widget/horizontalspan")
-    local old_label = TextWidget:new{ text = _("Library"), face = KoboldWidgets.face(15), bold = true }
-    local w = U(18) + U(8) + old_label:getSize().w + 2 * U(18)
-    old_label:free()
-    local content = HorizontalGroup:new{
-        align = "center",
-        OptionSheet.iconWidget("my-books", U(23), BLACK),
-        HorizontalSpan:new{ width = U(8) },
-        TextWidget:new{ text = _("Library"), face = KoboldWidgets.face(16), bold = true },
-    }
-    w = math.max(w, content:getSize().w)
-    return FrameContainer:new{
-        bordersize = 0, padding = 0, margin = 0,
-        LeftContainer:new{ dimen = Geom:new{ w = w, h = h }, content },
-    }, w
-end
-
 -- Builds the panel for `touch_menu` (width: its item_width). `ui` is the reader
 -- inside a book, the file manager elsewhere: the actions run there.
 function MenuTab.buildPanel(touch_menu, ui)
@@ -492,11 +466,12 @@ function MenuTab.buildPanel(touch_menu, ui)
     local old = touch_menu._kikome_refs
     if old then
         if old.strip then old.strip:free() end
-        if old.library and old.library.frame and old.library.frame.free then pcall(function() old.library.frame:free() end) end
         if old.lower and old.lower.free then pcall(function() old.lower:free() end) end
         touch_menu._kikome_refs = nil
     end
     local _ = require("kobold.i18n")
+    local KoboldWidgets = require("kobold.ui.widgets")
+    local TextBoxWidget = require("ui/widget/textboxwidget")
     local W = touch_menu.item_width or (Screen:getWidth() - 2 * U(16))
     local pad = U(18)
     local inner = W - 2 * pad
@@ -504,107 +479,99 @@ function MenuTab.buildPanel(touch_menu, ui)
     local group = VerticalGroup:new{ align = "left" }
     group[#group + 1] = VerticalSpan:new{ width = U(11) }
 
-    -- The first row: the way back to Home (inside a book), then the round buttons.
-    local list = entries(ui)
-    local row_h = U(38)
-    local lib_frame, lib_w
-    if ui and ui.document then
-        lib_frame, lib_w = buildLibraryButton(row_h)
-        refs.library = { frame = lib_frame }
+    -- The pages (swipe it to the side or tap the lines in the footer): Controls, the book being
+    -- read, and the recent books. They all share the exact height of the tallest one, so the
+    -- bottom bar never shifts vertically when switching pages.
+    local file = currentBook(ui)
+    -- The pages that are on in Settings > Action center, in that order ("book" is left out when
+    -- there is no book to show). With none left (only "Current book" is on and there is no book),
+    -- Quick settings is shown.
+    local pages = {}
+    for _i, id in ipairs(require("kobold.data.center_pages").enabledIds()) do
+        if id ~= "book" or file then pages[#pages + 1] = id end
     end
-    if lib_frame or #list > 0 then
-        local HorizontalGroup = require("ui/widget/horizontalgroup")
-        local HorizontalSpan = require("ui/widget/horizontalspan")
-        local row = HorizontalGroup:new{ align = "center" }
-        local strip_w = inner
-        if lib_frame then
-            row[#row + 1] = lib_frame
-            row[#row + 1] = HorizontalSpan:new{ width = U(12) }
-            strip_w = inner - lib_w - U(12)
-        end
-        if #list > 0 then
-            refs.strip = Strip:new{ entries = list, width = strip_w, page = touch_menu._kikome_strip_page or 1 }
-            row[#row + 1] = refs.strip
-        end
-        group[#group + 1] = row
-        group[#group + 1] = VerticalSpan:new{ width = U(12) }
+    if #pages == 0 then pages[1] = "controls" end
+    local has = {}
+    for _i, id in ipairs(pages) do has[id] = true end
+    local page = pages[1]
+    for _i, name in ipairs(pages) do
+        if name == touch_menu._kikome_page then page = name end
     end
-    if #list == 0 and not lib_frame then
-        local KoboldWidgets = require("kobold.ui.widgets")
-        local TextBoxWidget = require("ui/widget/textboxwidget")
-        group[#group + 1] = TextBoxWidget:new{
-            text = _("No actions here yet. Choose them in Settings > Actions Manager > Action center."),
-            face = KoboldWidgets.secondaryFace(15), width = inner, fgcolor = C_SECONDARY,
-        }
-        group[#group + 1] = VerticalSpan:new{ width = U(18) }
+    touch_menu._kikome_pages, touch_menu._kikome_page = pages, page
+
+    local lower = VerticalGroup:new{ align = "left" }
+
+    -- Controls: built when it is the page shown, or once to know how tall it is. Its last row has the
+    -- custom actions and, at the right end, Hide / Show; the actions get the width that is left.
+    local h_controls = has.controls and touch_menu._kikome_controls_h or 0
+    if has.controls and (page == "controls" or h_controls == 0) then
+        local list = entries(ui)
+        local ctl_group, ctl_refs = require("kobold.ui.controls").build(touch_menu, ui, inner, {
+            make_strip = function(width)
+                if #list == 0 then return nil end
+                return Strip:new{ entries = list, width = width, page = touch_menu._kikome_strip_page or 1 }
+            end,
+            make_hint = function(width)
+                return TextBoxWidget:new{
+                    text = _("No actions here yet. Choose them in Settings > Actions Manager > Action center."),
+                    face = KoboldWidgets.secondaryFace(14), width = width, fgcolor = C_SECONDARY,
+                }
+            end,
+            hide_text = MenuTab.hidden() and _("Show") or _("Hide"),
+        })
+        h_controls = ctl_group:getSize().h
+        touch_menu._kikome_controls_h = h_controls
+        if page == "controls" then
+            lower[#lower + 1] = ctl_group
+            refs.controls, refs.strip = ctl_refs, ctl_refs.strip
+        else
+            ctl_group:free()
+            if ctl_refs.strip then ctl_refs.strip:free() end
+        end
     end
 
-    -- The lower part has two pages (swipe it to the side or tap the footer dots):
-    -- the book being read, with the Hide / Show button at the right end of its last row;
-    -- and the recent books. Both pages share the exact height of the taller one so the
-    -- bottom bar never shifts vertically when switching pages.
-    local page = touch_menu._kikome_page or 1
-    local lower = VerticalGroup:new{ align = "left" }
-    local file = currentBook(ui)
-    local files = recentFiles(file, 10)
+    -- The book being read.
     local card_h = U(150)
-    local h1 = file and card_h or 0
-    local h2 = 0
+    local h_book = (has.book and file) and card_h or 0
+    if page == "book" and file then
+        local ok, card, hits = pcall(buildCard, file, inner, card_h, ui)
+        if ok and card then
+            local frame = FrameContainer:new{ bordersize = 0, padding = 0, margin = 0, card }
+            lower[#lower + 1] = frame
+            refs.card = { frame = frame, hits = hits, file = file }
+        else
+            h_book = 0
+        end
+    end
+
+    -- The recent books.
+    local files = has.recents and recentFiles(file, 10) or {}
+    local h_recents = 0
     local empty_recents
-    if #files > 0 then
-        h2 = Recents.metrics(inner).height
+    if not has.recents then
+        -- this page is off: it takes no room
+    elseif #files > 0 then
+        h_recents = Recents.metrics(inner).height
     else
-        local KoboldWidgets = require("kobold.ui.widgets")
-        local TextBoxWidget = require("ui/widget/textboxwidget")
         empty_recents = TextBoxWidget:new{
             text = _("No other recent books."),
             face = KoboldWidgets.secondaryFace(15), width = inner, fgcolor = C_SECONDARY,
         }
-        h2 = empty_recents:getSize().h
+        h_recents = empty_recents:getSize().h
     end
-
-    if page == 1 then
-        if empty_recents then empty_recents:free() end
-        local hide_extra = {
-            text = MenuTab.hidden() and _("Show") or _("Hide"),
-            icon = "adjust",
-        }
-        if file then
-            local ok, card, hits = pcall(buildCard, file, inner, card_h, ui, hide_extra)
-            if ok and card then
-                local frame = FrameContainer:new{ bordersize = 0, padding = 0, margin = 0, card }
-                lower[#lower + 1] = frame
-                refs.card = { frame = frame, hits = hits, file = file }
-            else
-                h1 = 0
-            end
-        else
-            local hide_frame = FrameContainer:new{
-                bordersize = 0, padding = 0, margin = 0,
-                buildHideButton(),
-            }
-            local HorizontalGroup = require("ui/widget/horizontalgroup")
-            local HorizontalSpan = require("ui/widget/horizontalspan")
-            local hw = hide_frame:getSize().w
-            lower[#lower + 1] = HorizontalGroup:new{
-                align = "center",
-                HorizontalSpan:new{ width = math.max(0, inner - hw) },
-                hide_frame,
-            }
-            refs.hide = { frame = hide_frame }
-            h1 = hide_frame:getSize().h
-        end
-    else
+    if page == "recents" then
         if #files > 0 then
             refs.recents = Recents:new{ files = files, width = inner }
             lower[#lower + 1] = refs.recents
         else
             lower[#lower + 1] = empty_recents
+            empty_recents = nil
         end
     end
+    if empty_recents then empty_recents:free() end
 
     local CenterContainer = require("ui/widget/container/centercontainer")
-    local lower_h = math.max(h1, h2)
+    local lower_h = math.max(h_controls, h_book, h_recents)
     local lower_frame = FrameContainer:new{
         bordersize = 0, padding = 0, margin = 0,
         CenterContainer:new{
@@ -638,6 +605,8 @@ local function followState(touch_menu, before, ui)
     UIManager:scheduleIn(0.3, look)
     UIManager:scheduleIn(1.5, look)
     UIManager:scheduleIn(4, look)
+    UIManager:scheduleIn(9, look)
+    UIManager:scheduleIn(16, look)
 end
 
 -- The Kobold screen under the menu (Home, Library), to come back to.
@@ -675,6 +644,7 @@ end
 
 -- A recent book: inside a book KOReader switches to it; on Home it opens as usual.
 local function openRecent(touch_menu, refs, file)
+    local _ = require("kobold.i18n")
     local ui = refs.ui
     touch_menu:closeMenu()
     UIManager:nextTick(function()
@@ -724,6 +694,17 @@ local function openDetails(touch_menu, refs)
     end)
 end
 
+-- The Settings button: KiKome's own Settings, over whatever is below (Home or the book).
+local function openSettings(touch_menu)
+    touch_menu:closeMenu()
+    UIManager:nextTick(function()
+        local ok, err = pcall(function() require("kobold.ui.settings").show() end)
+        if not ok then
+            pcall(function() require("kobold.ui.toast").error(tostring(err), { timeout = 6 }) end)
+        end
+    end)
+end
+
 -- Hide / Show KOReader menu: the other tabs of the menu go (this one stays alone)
 -- or come back. The menu in front has the tabs it was made with, so it is closed
 -- and opened again on this tab; opening a menu syncs its tabs (syncTabs).
@@ -755,17 +736,48 @@ local function rememberPage(touch_menu)
     return function(page) touch_menu._kikome_strip_page = page end
 end
 
-local function setPanelPage(touch_menu, target)
-    if (touch_menu._kikome_page or 1) ~= target then
-        touch_menu._kikome_page = target
+-- Goes to page `name` ("controls", "book" or "recents") and draws the panel again.
+local function setPanelPage(touch_menu, name)
+    if name and touch_menu._kikome_page ~= name then
+        touch_menu._kikome_page = name
         touch_menu:updateItems(1)
     end
 end
 
+-- The page before (dir -1) or after (dir 1) the one shown, if there is one.
+local function goPage(touch_menu, dir)
+    local pages = touch_menu._kikome_pages or {}
+    local cur = 1
+    for i, name in ipairs(pages) do
+        if name == touch_menu._kikome_page then cur = i end
+    end
+    local target = pages[cur + dir]
+    if target then setPanelPage(touch_menu, target) end
+end
+
+-- A tap on the lines of the footer: the page of the line it is nearest to. (The zone that takes the tap is
+-- much wider than the lines, which are a short strip in its middle, so the zone cannot be shared out
+-- among the pages: the third line would land in the middle part and go to the second page.)
 local function selectDotPage(touch_menu, pos)
-    local r = touch_menu._kikome_dots_rect
-    local mid_x = (r and r.cx) or (r and (r.x + math.floor(r.w / 2))) or 0
-    setPanelPage(touch_menu, (pos.x < mid_x) and 1 or 2)
+    local pages = touch_menu._kikome_pages or {}
+    local n = #pages
+    if n < 1 then return end
+    local dots, x0 = touch_menu._kikome_dots, touch_menu._kikome_dots_x
+    local idx
+    if dots and x0 and dots.centers then
+        local best
+        for i, cx in ipairs(dots:centers(x0)) do
+            local d = math.abs(pos.x - cx)
+            if not best or d < best then best, idx = d, i end
+        end
+    else
+        local r = touch_menu._kikome_dots_rect
+        if not r then return end
+        local frac = (pos.x - r.x) / math.max(r.w, 1)
+        idx = math.floor(frac * n) + 1
+    end
+    idx = math.max(1, math.min(n, idx or 1))
+    setPanelPage(touch_menu, pages[idx])
 end
 
 -- A tap inside the menu while the panel is shown. True: it was taken here.
@@ -777,23 +789,23 @@ local function handleTap(touch_menu, ges)
         selectDotPage(touch_menu, pos)
         return true
     end
-    if refs.hide and refs.hide.frame and refs.hide.frame.dimen then
-        local d = refs.hide.frame.dimen
-        local hit_pad = U(10)
-        if inside({
-            x = d.x - hit_pad,
-            y = d.y - hit_pad,
-            w = d.w + 2 * hit_pad,
-            h = d.h + 2 * hit_pad,
-        }, pos) then
-            toggleHide(touch_menu, refs)
-            return true
-        end
-    end
-    if refs.library then
-        local d = refs.library.frame.dimen
-        if d and inside(d, pos) then
-            goLibrary(touch_menu, refs.ui)
+    if refs.controls then
+        local hit = require("kobold.ui.controls").hit(refs.controls, pos)
+        if hit then
+            if hit.kind == "hide" then
+                toggleHide(touch_menu, refs)
+            elseif hit.kind == "settings" then
+                openSettings(touch_menu)
+            elseif hit.kind == "library" then
+                goLibrary(touch_menu, refs.ui)
+            elseif hit.kind == "tile" then
+                -- it switches something: the menu stays open and shows the new state
+                local before = stateSig(refs.ui)
+                require("kobold.ui.controls").tap(touch_menu, refs.controls, hit, pos)
+                followState(touch_menu, before, refs.ui)
+            else
+                require("kobold.ui.controls").tap(touch_menu, refs.controls, hit, pos)
+            end
             return true
         end
     end
@@ -824,9 +836,7 @@ local function handleTap(touch_menu, ges)
             local function onCard(r)
                 return r and inside({ x = d.x + r.x, y = d.y + r.y, w = r.w, h = r.h }, pos)
             end
-            if onCard(hits.extra) then
-                toggleHide(touch_menu, refs)
-            elseif onCard(hits.details) then
+            if onCard(hits.details) then
                 openDetails(touch_menu, refs)
             else
                 openBook(touch_menu, refs)
@@ -842,7 +852,7 @@ local function inPanelMode(touch_menu)
 end
 
 -- ── The tab in the menus ───────────────────────────────────────────────────
--- The icon of the tab is the plugin's settings-2.svg. KOReader's menu only knows icons by
+-- The icon of the tab is the plugin's adjust.svg. KOReader's menu only knows icons by
 -- name, so the tab carries one of its own ("home", which always draws) and, once the menu
 -- is built, the button's picture is swapped for ours (swapTabIcon).
 local here = debug.getinfo(1, "S").source:match("^@?(.*[/\\])") or "./"
@@ -855,7 +865,7 @@ local ICON_DIRS = {
 
 local function findSettings2Svg()
     for _i, dir in ipairs(ICON_DIRS) do
-        local p = dir .. "settings-2.svg"
+        local p = dir .. "adjust.svg"
         local f = io.open(p, "r")
         if f then
             f:close()
@@ -886,7 +896,7 @@ local function loadSettings2Icon(w, h)
         end
     end
     local ok, w_opt = pcall(function()
-        return require("kobold.ui.option_sheet").iconWidget("settings-2", math.min(w, h), BLACK)
+        return require("kobold.ui.option_sheet").iconWidget("adjust", math.min(w, h), BLACK)
     end)
     if ok and w_opt then
         w_opt._kikome_settings2 = true
@@ -1036,6 +1046,24 @@ function MenuTab.install(ui)
     end
 end
 
+-- The drag of a slider: pan and pan_release have to reach this menu wherever the finger is.
+-- KOReader's own Pan slot (if the menu has one) is pointed at our handler, so that its own
+-- handler cannot take the gesture first (a slot that someone else already pointed elsewhere is
+-- left alone, and ours is added next to it).
+local function ensurePanGestures(touch_menu)
+    if touch_menu._kikome_pan_ready then return end
+    touch_menu._kikome_pan_ready = true
+    touch_menu.ges_events = touch_menu.ges_events or {}
+    local full = Geom:new{ x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() }
+    local pan = touch_menu.ges_events.Pan
+    if type(pan) == "table" and pan[1] and pan.event == nil then
+        pan.event = "KikomePan"
+    else
+        touch_menu.ges_events.KikomePan = { GestureRange:new{ ges = "pan", range = full } }
+    end
+    touch_menu.ges_events.KikomePanRelease = { GestureRange:new{ ges = "pan_release", range = full } }
+end
+
 function MenuTab.patchTouchMenu()
     local TouchMenu = require("ui/widget/touchmenu")
 
@@ -1054,7 +1082,10 @@ function MenuTab.patchTouchMenu()
             end
         end
         local result = orig_init(self)
-        if first and first.id == TAB_ID then pcall(swapTabIcon, self) end
+        if first and first.id == TAB_ID then
+            pcall(swapTabIcon, self)
+            pcall(ensurePanGestures, self)
+        end
         return result
     end
 
@@ -1084,29 +1115,34 @@ function MenuTab.patchTouchMenu()
                 end
             end
         end
-        patchFooterBtn(self.page_info_left_chev, function()
-            setPanelPage(self, 1)
+        -- A tap that falls on the lines of the footer goes to the page of the line nearest to it, whichever
+        -- footer button it reached: the (hidden) chevrons and the page text lie under the lines, and a tap
+        -- on the third line from the first page used to reach the right chevron and move one page only.
+        local function tapOnLines(ges)
+            if ges and ges.pos and self._kikome_dots_rect and inside(self._kikome_dots_rect, ges.pos) then
+                selectDotPage(self, ges.pos)
+                return true
+            end
+            return false
+        end
+        patchFooterBtn(self.page_info_left_chev, function(ges)
+            if not tapOnLines(ges) then goPage(self, -1) end
             return true
         end)
-        patchFooterBtn(self.page_info_right_chev, function()
-            setPanelPage(self, 2)
+        patchFooterBtn(self.page_info_right_chev, function(ges)
+            if not tapOnLines(ges) then goPage(self, 1) end
             return true
         end)
         patchFooterBtn(self.page_info_text, function(ges)
             if ges and ges.pos then
                 selectDotPage(self, ges.pos)
             else
-                setPanelPage(self, (self._kikome_page == 2) and 1 or 2)
+                goPage(self, 1)
             end
             return true
         end)
         patchFooterBtn(self.close_button, function(ges)
-            if ges and ges.pos then
-                if self._kikome_dots_rect and inside(self._kikome_dots_rect, ges.pos) then
-                    selectDotPage(self, ges.pos)
-                    return true
-                end
-            end
+            if tapOnLines(ges) then return true end
             return nil
         end)
         local old_dimen = self.dimen and self.dimen:copy()
@@ -1121,12 +1157,23 @@ function MenuTab.patchTouchMenu()
                 pcall(function() w:free() end)
             end
         end
-        self._kikome_dots = Dots:new{ count = 2, current = self._kikome_page or 1 }
         self.item_group:clear()
         self.layout = {}
         table.insert(self.item_group, self.bar)
         table.insert(self.layout, self.bar.icon_widgets)
+        -- the panel first: it works out which pages there are (the lines of the footer)
         table.insert(self.item_group, self.item_table.kikome_panel(self))
+        local pages = self._kikome_pages or { "controls" }
+        local current = 1
+        for i, name in ipairs(pages) do
+            if name == self._kikome_page then current = i end
+        end
+        -- the lines of the footer: only with more than one page to go to
+        if #pages > 1 then
+            self._kikome_dots = Dots:new{ count = #pages, current = current }
+        else
+            self._kikome_dots, self._kikome_dots_rect = nil, nil
+        end
         table.insert(self.item_group, self.footer_top_margin)
         table.insert(self.item_group, self.footer)
         self.page, self.page_num = 1, 1
@@ -1148,8 +1195,9 @@ function MenuTab.patchTouchMenu()
         end)
     end
 
-    -- A swipe to the side on the row of round buttons scrolls it; on the lower part it
-    -- changes its page (the book / the recent books); elsewhere it does nothing.
+    -- A swipe to the side: on a slider it moves it (to where the swipe ended); on the row of
+    -- round buttons it scrolls it; elsewhere it changes the page (Controls / the book / the
+    -- recent books).
     local orig_onSwipe = TouchMenu.onSwipe
     if orig_onSwipe then
         function TouchMenu:onSwipe(arg, ges_ev)
@@ -1157,22 +1205,94 @@ function MenuTab.patchTouchMenu()
             if inPanelMode(self) and (d == "west" or d == "east") then
                 local refs = self._kikome_refs
                 local pos = ges_ev and ges_ev.pos
+                -- the swipe that can follow a drag of a slider is not for anything else
+                if self._kikome_drag_end and require("kobold.ui.widgets").now() - self._kikome_drag_end < 0.4 then
+                    return true
+                end
                 if refs and pos then
-                    if refs.strip and refs.strip.dimen and pos:intersectWith(refs.strip.dimen) then
+                    local ctl = refs.controls
+                    local Controls = ctl and require("kobold.ui.controls")
+                    local slider = Controls and Controls.sliderAt(ctl, pos)
+                    if ctl and ctl.drag then
+                        ctl.drag:commit()
+                        ctl.drag = nil
+                    elseif slider then
+                        -- a fast drag arrives as a swipe: its start is `pos`, its end is worked out
+                        local end_x = pos.x + ((d == "east") and 1 or -1) * (tonumber(ges_ev.distance) or 0)
+                        slider:setFromX(end_x, "ui")
+                        slider:commit()
+                    elseif refs.strip and refs.strip.dimen and pos:intersectWith(refs.strip.dimen) then
                         refs.strip:scroll(d == "west" and 1 or -1, rememberPage(self))
                     elseif (refs.lower and refs.lower.dimen and pos:intersectWith(refs.lower.dimen))
                         or (self.dimen and pos:intersectWith(self.dimen)) then
-                        -- the lower part: to the left, the recent books; to the right, back to the book
-                        local target = (d == "west") and 2 or 1
-                        if target ~= (self._kikome_page or 1) then
-                            self._kikome_page = target
-                            self:updateItems(1)
-                        end
+                        -- to the left, the next page; to the right, the one before
+                        goPage(self, (d == "west") and 1 or -1)
                     end
                 end
                 return true
             end
             return orig_onSwipe(self, arg, ges_ev)
+        end
+    end
+
+    -- Dragging a slider: the pan starts on its track (not a vertical one), follows the finger
+    -- and ends with the release. Elsewhere the menu's own handler, if it has one, is used.
+    local orig_onPan = TouchMenu.onPan
+    function TouchMenu:onKikomePan(arg, ges_ev)
+        local refs = inPanelMode(self) and self._kikome_refs or nil
+        local ctl = refs and refs.controls
+        local pos = ges_ev and ges_ev.pos
+        if not (ctl and pos) then
+            if orig_onPan then return orig_onPan(self, arg, ges_ev) end
+            return
+        end
+        if ctl.drag then
+            ctl.drag:setFromX(pos.x, "fast")
+            return true
+        end
+        local dir = ges_ev.direction
+        if dir ~= "north" and dir ~= "south" then
+            local slider = require("kobold.ui.controls").sliderAt(ctl, pos)
+            if slider then
+                ctl.drag = slider
+                slider:setFromX(pos.x, "fast")
+                return true
+            end
+        end
+        if orig_onPan then return orig_onPan(self, arg, ges_ev) end
+    end
+
+    function TouchMenu:onKikomePanRelease(arg, ges_ev)
+        local refs = inPanelMode(self) and self._kikome_refs or nil
+        local ctl = refs and refs.controls
+        if not (ctl and ctl.drag) then return end
+        local slider = ctl.drag
+        ctl.drag = nil
+        if ges_ev and ges_ev.pos then slider:setFromX(ges_ev.pos.x, "ui") end
+        slider:commit()
+        self._kikome_drag_end = require("kobold.ui.widgets").now()
+        return true
+    end
+
+    -- Wi-Fi and Bluetooth change a while after they are asked to: the panel is drawn again when
+    -- the system says so (and not in the middle of a drag).
+    for _i, name in ipairs({ "onNetworkConnected", "onNetworkDisconnected", "onNetworkStateChanged", "onBluetoothStateChanged" }) do
+        local orig = TouchMenu[name]
+        TouchMenu[name] = function(self, ...)
+            local result
+            if orig then result = orig(self, ...) end
+            if inPanelMode(self) and not self._kikome_refresh_pending then
+                self._kikome_refresh_pending = true
+                UIManager:scheduleIn(0.4, function()
+                    self._kikome_refresh_pending = false
+                    local refs = self._kikome_refs
+                    if not inPanelMode(self) or not refs then return end
+                    if refs.controls and refs.controls.drag then return end
+                    if not self.show_parent or not UIManager:isWidgetShown(self.show_parent) then return end
+                    self:updateItems(1)
+                end)
+            end
+            return result
         end
     end
 
@@ -1192,6 +1312,7 @@ function MenuTab.patchTouchMenu()
             local dx = fx + math.floor((fw - dsz.w) / 2)
             local dy = fy + math.floor((fh - dsz.h) / 2)
             self._kikome_dots:paintTo(bb, dx, dy)
+            self._kikome_dots_x = dx   -- where the lines start: selectDotPage works out which one a tap is nearest to
             local dots_cx = dx + math.floor(dsz.w / 2)
             local left_limit = fx + U(60)
             local right_limit = fx + fw - U(60)

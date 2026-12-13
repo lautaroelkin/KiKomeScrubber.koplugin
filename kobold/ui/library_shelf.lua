@@ -2420,6 +2420,8 @@ function LibraryShelf:openMoreMenu(anchor)
     end
     items[#items + 1] = { text = _("Refresh library"), icon = { "refresh-cw", "undo" },
           action = function() self:refreshLibrary() end }
+    items[#items + 1] = { text = _("Statistics"), icon = { "stats", "list" },
+          action = function() require("kobold.ui.general_stats").show() end }
     items[#items + 1] = { text = _("Settings"), icon = { "settings", "settings-2" },
           action = function() require("kobold.ui.settings").show() end }
     require("kobold.ui.book_menu").show{
@@ -2659,6 +2661,20 @@ function LibraryShelf:holdAction(item, anchor)
     }
 end
 
+-- A chip was held (any of them): the small menu with one row that opens the
+-- Shelves page of Settings, where the chips are ordered, turned on and added.
+function LibraryShelf:holdChip(anchor)
+    local W = Screen:getWidth()
+    require("kobold.ui.book_menu").show{
+        screen = self.home, anchor = anchor,
+        align = anchor.x < W / 2 and "left" or "right",
+        items = {
+            { text = _("Configure your shelves"), icon = { "settings-2", "settings" },
+              action = function() require("kobold.ui.settings").show("shelves") end },
+        },
+    }
+end
+
 function LibraryShelf:registerTaps()
     local home = self.home
     if not home or not self.dimen then return end
@@ -2669,8 +2685,13 @@ function LibraryShelf:registerTaps()
         local d = chip and chip.widget.dimen
         if d then
             KoboldTaps.add(home, "shelf_mchip_" .. i, d.x, d.y, d.w, d.h, chip.onClick)
+            local rect = Geom:new{ x = d.x, y = d.y, w = d.w, h = d.h }
+            KoboldTaps.hold(home, "shelf_mchip_hold_" .. i, d.x, d.y, d.w, d.h, function()
+                self:holdChip(rect)
+            end)
         else
             park(home, "shelf_mchip_" .. i)
+            parkHold(home, "shelf_mchip_hold_" .. i)
         end
     end
 

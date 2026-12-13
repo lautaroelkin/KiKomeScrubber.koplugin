@@ -39,8 +39,10 @@
 -- (the Library's tabs: order and on / off) and "library_tab:collections", and the
 -- actions: "actions" (the library of your own actions, with New action), "action:<id>"
 -- (one of them), "actions_home" (which ones the Actions chip of Home shows, and in
--- what order) and "actions_center" (the Action center: its switch, off by default, and
--- which ones it shows), with "center_action:<id>" (shown on Home, shown in documents).
+-- what order) and "actions_center" (which actions the Action center shows), with
+-- "center_action:<id>" (shown on Home, shown in documents). "action_center" is the Action
+-- center itself: its switch (off by default) and its pages (Quick settings, Current book,
+-- Recent books): which are on and in what order.
 -- "koreader_menus" lists the tabs of KOReader's menu and "kor:..." are their pages, drawn
 -- from KOReader's own rows (ui/koreader_pages.lua), so all its settings are here too.
 
@@ -66,6 +68,7 @@ local VerticalGroup   = require("ui/widget/verticalgroup")
 local VerticalSpan    = require("ui/widget/verticalspan")
 local _               = require("kobold.i18n")
 local KoboldChips     = require("kobold.data.chips")
+local CenterPages     = require("kobold.data.center_pages")
 local KoboldClock     = require("kobold.data.clock")
 local CustomActions   = require("kobold.data.custom_actions")
 local KoboldCovers    = require("kobold.data.covers")
@@ -307,6 +310,7 @@ function KoboldSettings:getPageDefinition(page_id)
                             recent = _("Recent books"),
                             current = _("Current book"),
                             clock = _("Literary clock (only English)"),
+                            goal = _("Daily goal"),
                         }
                         local out = {}
                         for _i, id in ipairs(KoboldPrefs.homeTopEnabled()) do
@@ -330,6 +334,11 @@ function KoboldSettings:getPageDefinition(page_id)
                     text = _("Actions Manager"), icon = "zap.svg", kind = "submenu", target = "actions",
                     value = tostring(#CustomActions.list()),
                     desc = _("Your actions (a name, an icon and what they run) and where they show: Home and the Action center."),
+                },
+                {
+                    text = _("Action center"), icon = "brightness.svg", kind = "submenu", target = "action_center",
+                    value = (KoboldPrefs.get("action_center") == true) and _("On") or _("Off"),
+                    desc = _("A first tab in KOReader's menu, on Home and in books: its switch and its pages (Quick settings, Current book, Recent books), which are on and in what order."),
                 },
                 { section = _("App") },
                 {
@@ -387,13 +396,13 @@ function KoboldSettings:getPageDefinition(page_id)
                     desc = _("An \"Opening\" pill on the book's cover and a small \"Closing\" pill instead of KOReader's messages. Off: the same as KOReader."),
                 },
                 {
-                    text = _("Instant exit from books"), icon = "zap.svg", kind = "toggle",
+                    text = _("Instant exit from books"), icon = "flame.svg", kind = "toggle",
                     setting = "hot_park", default = true,
                 },
-                -- the one explanation worth keeping: it changes how books close
+                { section = _("Statistics") },
                 {
-                    kind = "note", lines = 5,
-                    text = _("Leaving a book shows KiKome at once; the book is really closed later, when you stop touching the device (or when KOReader's file browser is needed). Reopening the same book is instant too. Off: the book is closed first, as KOReader does."),
+                    text = _("Statistics"), icon = "stats.svg", kind = "action", chevron = true,
+                    callback = function() require("kobold.ui.general_stats").show() end,
                 },
                 { section = _("Books") },
                 {
@@ -506,10 +515,9 @@ function KoboldSettings:getPageDefinition(page_id)
                     desc = _("Which actions the Actions chip of Home shows, and in what order."),
                 },
                 {
-                    text = _("Action center"), icon = "grid.svg", kind = "submenu", target = "actions_center",
-                    value = (KoboldPrefs.get("action_center") == true)
-                        and string.format(_("%d of %d"), CustomActions.shownCount("center"), #list) or _("Off"),
-                    desc = _("A first tab in KOReader's menu, on Home and in books, with the book you are reading and your actions."),
+                    text = _("Action center"), icon = "brightness.svg", kind = "submenu", target = "actions_center",
+                    value = string.format(_("%d of %d"), CustomActions.shownCount("center"), #list),
+                    desc = _("Which actions the Action center shows, and in what order."),
                 },
             },
         }
@@ -558,10 +566,16 @@ function KoboldSettings:getPageDefinition(page_id)
                     desc = _("The Actions chip of Home shows this action. Off: it stays in your actions, Home does not show it."),
                 },
                 {
-                    text = _("Action center"), icon = "grid.svg", kind = "submenu", target = "center_action:" .. c.id,
+                    text = _("Action center"), icon = "brightness.svg", kind = "submenu", target = "center_action:" .. c.id,
                     value = (CustomActions.isShown("center", c.id) or CustomActions.isShown("center_docs", c.id))
                         and _("On") or _("Off"),
                     desc = _("Where the Action center shows this action: on Home, in books."),
+                },
+                {
+                    text = _("When tapped"), icon = "2square-arrow-right-enter.svg", kind = "submenu", target = "action_run:" .. c.id,
+                    value = (CustomActions.runMode(c) == "menu") and _("Show a menu")
+                        or (c.kind == "multi" and _("One after another") or _("Run it")),
+                    desc = _("What happens when you tap this action: run it, or show a menu with what it runs."),
                 },
                 { text = _("Rename"), icon = "pencil.svg", kind = "action",
                   callback = function() Flow.rename(c, changed) end },
@@ -583,6 +597,29 @@ function KoboldSettings:getPageDefinition(page_id)
                 },
             },
         }
+    end
+
+    -- How an action behaves when tapped: run, or show a menu. With several things to run,
+    -- "run" means one after another.
+    if page_id:sub(1, 11) == "action_run:" then
+        local c = CustomActions.get(page_id:sub(12))
+        if not c then return { title = _("Your Actions"), items = {} } end
+        local run_id = "sequence"
+        local run_label = (c.kind == "multi") and _("One after another") or _("Run it")
+        return radioPage(_("When tapped"), {
+            { id = run_id, label = run_label },
+            { id = "menu", label = _("Show a menu") },
+        }, CustomActions.runMode(c), function(mode)
+            if c.kind == "multi" then
+                c.mode = mode
+            else
+                c.mode = (mode == "menu") and "menu" or nil
+            end
+            if not CustomActions.save(c) then
+                require("kobold.ui.toast").error(_("The action could not be saved."))
+            end
+            KoboldPrefs.touch()
+        end)
     end
 
     -- Actions on Home: the same rows as Shelves (a switch, the name, up and down).
@@ -614,12 +651,13 @@ function KoboldSettings:getPageDefinition(page_id)
         return { title = _("Home (Chip)"), items = items }
     end
 
-    -- The Action center: the switch (off by default) and which actions it shows, in what order.
-    if page_id == "actions_center" then
-        local entries = CustomActions.surfaceList("center")
+    -- The Action center: the switch (off by default) and its pages, which are on and in what
+    -- order (the rows are the same as the Library's tabs: a switch, the name, up and down).
+    if page_id == "action_center" then
+        local pages = CenterPages.list()
         local items = {
             {
-                text = _("Action center"), icon = "grid.svg", kind = "toggle",
+                text = _("Action center"), icon = "brightness.svg", kind = "toggle",
                 get = function() return KoboldPrefs.get("action_center") == true end,
                 set = function(on)
                     KoboldPrefs.set("action_center", on and true or false)
@@ -627,11 +665,50 @@ function KoboldSettings:getPageDefinition(page_id)
                     -- The menus take it the next time they open.
                     if not on then KoboldPrefs.set("action_center_hide_menu", false) end
                 end,
-                desc = _("Adds a first tab to KOReader's menu, on Home and in books, with your actions as round buttons and the book you are reading. The other tabs stay next to it, unless you tap Hide there."),
+                desc = _("Adds a first tab to KOReader's menu, on Home and in books, with quick settings, the book you are reading and your recent books. The other tabs stay next to it, unless you tap Hide there."),
             },
             {
                 kind = "note",
-                text = _("Open KOReader's menu to see it. Actions that switch something on or off show whether it is on."),
+                text = _("Open KOReader's menu to see it. Swipe to the side to change page."),
+            },
+            { section = _("Pages") },
+        }
+        for i, pg in ipairs(pages) do
+            items[#items + 1] = {
+                kind = "chip", source = "center_pages", chip_id = pg.id, text = pg.label,
+                enabled = pg.enabled, has_page = false,
+                can_up = (i > 1), can_down = (i < #pages),
+            }
+        end
+        items[#items + 1] = {
+            kind = "note", lines = 3,
+            text = _("The first page that is on is where the Action center opens. The actions it shows are chosen in Actions Manager."),
+        }
+        -- The same switch as the Hide / Show button of Quick settings, for when that page is off.
+        items[#items + 1] = { section = _("KOReader menu") }
+        items[#items + 1] = {
+            text = _("Hide KOReader menu"), icon = "settings-2.svg", kind = "toggle",
+            disabled = KoboldPrefs.get("action_center") ~= true,
+            get = function() return KoboldPrefs.get("action_center_hide_menu") == true end,
+            set = function(on) KoboldPrefs.set("action_center_hide_menu", on and true or false) end,
+            desc = _("The other tabs of KOReader's menu go and only the Action center stays, as with the Hide button."),
+        }
+        items[#items + 1] = {
+            kind = "note", lines = 3,
+            text = _("The same as the Hide button of Quick settings. It works even with that page off. The menus take it the next time they open."),
+        }
+        return { title = _("Action center"), items = items }
+    end
+
+    -- The actions the Action center shows, in what order (its switch is in Action center).
+    if page_id == "actions_center" then
+        local entries = CustomActions.surfaceList("center")
+        local center_on = KoboldPrefs.get("action_center") == true
+        local items = {
+            {
+                kind = "note",
+                text = center_on and _("Actions that switch something on or off show whether it is on.")
+                    or _("The Action center is off. Turn it on in Settings > Action center to see these actions."),
             },
         }
         if #entries == 0 then
@@ -1054,6 +1131,7 @@ function KoboldSettings:getPageDefinition(page_id)
             recent = _("Recent books"),
             current = _("Current book"),
             clock = _("Literary clock (only English)"),
+            goal = _("Daily goal"),
         }
         local list = KoboldPrefs.homeTopList()
         local items = {
@@ -1672,6 +1750,15 @@ function KoboldSettings:activate(item, zone)
             broadcastChange()
             done()
         end
+    elseif item.kind == "chip" and item.source == "center_pages" then
+        -- The pages of the Action center: the switch turns one on or off (one stays on).
+        if zone == "toggle" then
+            local ok, why = CenterPages.setEnabled(item.chip_id, not item.enabled)
+            if not ok and why == "last" then
+                Toast.error(_("At least one page must stay on."))
+            end
+            done()
+        end
     elseif item.kind == "chip" and item.source == "actions" then
         -- Actions of a surface (Home's chip, the Action center): the switch changes
         -- what it shows (the order is changed by dragging the row).
@@ -1752,6 +1839,8 @@ function KoboldSettings:moveChip(item, dir)
     elseif item.source == "actions" then
         CustomActions.moveIn(item.surface or "actions", item.chip_id, dir)
         KoboldPrefs.touch()
+    elseif item.source == "center_pages" then
+        CenterPages.move(item.chip_id, dir)
     else
         local list = (item.source == "tabs") and KoboldTabs or KoboldChips
         list.move(item.chip_id, dir)
@@ -1998,8 +2087,16 @@ function KoboldSettings:onClose()
     return true
 end
 
-function KoboldSettings.show()
+-- `view` (optional): a page to open straight on, e.g. "shelves"; Back goes to the
+-- main list from there.
+function KoboldSettings.show(view)
     local w = KoboldSettings:new{}
+    if type(view) == "string" and view ~= "root" then
+        w.history = { "root" }
+        w.current_view = view
+        w.page = 1
+        w[1] = w:build()
+    end
     UIManager:show(w, "ui", w.dimen)
     return w
 end

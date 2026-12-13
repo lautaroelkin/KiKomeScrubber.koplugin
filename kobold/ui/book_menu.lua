@@ -3,9 +3,13 @@
 -- rises from the bottom edge, with a small grey pill (the handle) on top, over
 -- a darkened screen. Everything that used to open as a small box opens here:
 --
---   * a book (hold it in Files / a collection, or its "..." in My Books): a
---     header with its cover, title and "Author · FORMAT" (tapping it reads the
---     book; it takes the place of the old "Read now" row), then the rows;
+--   * a book (hold it anywhere: Home, Files, a collection, the other tabs of
+--     the Library, or its "..." in My Books): a header with its cover, title and
+--     "Author · FORMAT" (tapping it reads the book; it takes the place of the old
+--     "Read now" row), then always the same four rows: View Details, View
+--     Annotations, Collection (the picker of Edit's Collections row: it adds the
+--     book to collections and takes it out of them) and Edit, and after them
+--     Select where the book can be selected;
 --   * a folder or a collection (hold it): a header with the folder / collection
 --     tile, its name and how many items / books it holds (tapping it opens it;
 --     it takes the place of the old bold row with the icon), then the rows;
@@ -63,10 +67,10 @@ local KoboldBookMenu = InputContainer:extend{
     file = nil,
     screen = nil,   -- the Kobold screen it opened from
     on_change = nil, -- runs after the KOReader menu changed something
-    koreader = false, -- true (Library tab): the Edit book row (opens the details page on Edit)
-    on_remove = nil, -- inside a collection: adds "Remove from collection" and runs this when tapped
+    koreader = false, -- no longer needed: every book menu has the Edit row (kept so callers can still pass it)
+    on_remove = nil, -- not used any more (the Collection row takes a book out of a collection); callers may still pass it
     on_select = nil, -- Files tab: adds "Select" and runs this when tapped
-    on_add_to_collection = nil, -- Uncollected: adds "Add to collections" for this one book
+    on_add_to_collection = nil, -- not used any more (the Collection row does it); callers may still pass it
     items = nil,     -- a list of { text, icon, action = function, bold? } that replaces the book rows
     header = nil,    -- how the header of a folder / collection looks (see the top of this file)
 }
@@ -163,17 +167,12 @@ function KoboldBookMenu:collect()
         -- A book: the header (cover, title, author) reads it, so no "Read now" row.
         header = { kind = "book", file = self.file, action = "read" }
         rows[#rows + 1] = { text = _("View Details"), action = "details", icon = "notepad-text" }
+        rows[#rows + 1] = { text = _("View Annotations"), action = "annotations", icon = { "bookmark", "notepad-text" } }
+        rows[#rows + 1] = { text = _("Collection"), action = "collections", icon = "book-marked" }
+        rows[#rows + 1] = { text = _("Edit"), action = "edit", icon = "pencil" }
+        -- what depends on where the book is: Select (Files, a collection, Uncollected)
         if self.on_select then
             rows[#rows + 1] = { text = _("Select"), action = "select", icon = { "crop", "square-dot" } }
-        end
-        if self.on_add_to_collection then
-            rows[#rows + 1] = { text = _("Add to collections"), action = "add_collection", icon = { "square-plus", "plus" } }
-        end
-        if self.koreader then
-            rows[#rows + 1] = { text = _("Edit book"), action = "edit", icon = "pencil" }
-        end
-        if self.on_remove then
-            rows[#rows + 1] = { text = _("Remove from collection"), action = "remove", icon = "square-minus" }
         end
     end
     return header, rows
@@ -430,6 +429,12 @@ function KoboldBookMenu:run(action)
         if self.on_remove then self.on_remove() end
     elseif action == "add_collection" then
         if self.on_add_to_collection then self.on_add_to_collection() end
+    elseif action == "annotations" then
+        -- Straight to the list of annotations of the details page (the bookmark).
+        require("kobold.ui.book_details").show(self.file, self.screen, self.on_change, false, "annotations")
+    elseif action == "collections" then
+        -- The picker of the Collections row of Edit, on its own (no details page behind it).
+        require("kobold.ui.book_details").pickCollections(self.file, self.on_change)
     elseif action == "edit" then
         -- Straight to the Edit screen of the details page (the pencil).
         require("kobold.ui.book_details").show(self.file, self.screen, self.on_change, false, "edit")
@@ -458,8 +463,7 @@ end
 
 -- Opens the menu. See the top of this file for opts. With `items` it is a plain
 -- menu of the given rows (the Library's More and selection menus), not a
--- book's. `koreader` (the Library tab sets it) adds the row that opens the
--- details page on Edit.
+-- book's. (`koreader` is not needed any more: a book's menu always has Edit.)
 function KoboldBookMenu.show(opts)
     local menu = KoboldBookMenu:new(opts)
     UIManager:show(menu, "ui", menu.dimen)

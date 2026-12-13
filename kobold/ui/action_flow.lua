@@ -642,7 +642,11 @@ function Flow.changeTarget(c, on_change)
     chooseTarget(c, function(target)
         c.kind, c.action, c.value = target.kind, target.action, target.value
         c.module, c.entry, c.target = target.module, target.entry, target.title
-        c.mode, c.steps, c.path, c.row = target.mode, target.steps, target.path, target.row
+        -- several: the mode they were just asked for; one: keeps the "show a menu" choice
+        -- (nothing is asked for one)
+        local mode = target.mode
+        if target.kind ~= "multi" then mode = (c.mode == "menu") and "menu" or nil end
+        c.mode, c.steps, c.path, c.row = mode, target.steps, target.path, target.row
         saved(c, _("Action updated."), on_change)
     end)
 end

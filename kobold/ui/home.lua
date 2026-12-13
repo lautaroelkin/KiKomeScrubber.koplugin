@@ -229,6 +229,12 @@ function KoboldHome:paintTo(bb, x, y)
         end
         if self.clock_holder and not self.clock_tick then self:scheduleClock() end
     end
+    -- The Daily goal card: the day turned while Home was covered or asleep, a goal was changed in the Goals
+    -- screen that its tap opens, or the statistics changed since it was drawn: draw it again.
+    if self.goal_sig ~= nil then
+        local ok_sig, sig = pcall(require("kobold.ui.home_goal").signature)
+        if ok_sig and sig ~= self.goal_sig then self:build() end
+    end
     -- The time in the status bar: whatever makes Home repaint (a swipe, a tap, coming
     -- back from a book) also brings it up to date. Nothing is refreshed for it alone.
     self:refreshStatusClock()
@@ -236,6 +242,8 @@ function KoboldHome:paintTo(bb, x, y)
 end
 
 function KoboldHome:onKoboldReturn()
+    -- the status of a book may have changed (the books of the year of the Daily goal card)
+    pcall(function() require("kobold.ui.home_goal").invalidate() end)
     self.reading_page = 1
     LibraryShelf.invalidateMeta()  -- the book info may have been edited
     self:loadData()
@@ -311,6 +319,7 @@ function KoboldHome:build()
     self.top_index = math.min(math.max(self.top_index or 1, 1), #modes)
     local top_mode = modes[self.top_index]
     local clock_mode = top_mode == "clock"
+    local goal_mode = top_mode == "goal"
     local card_mode = top_mode == "current" and current and current.file
     -- The marks of the Top of Home modes (one per mode) sit inside the top of
     -- Home, at its top right corner; the status bar has nothing of them. With
@@ -336,12 +345,8 @@ function KoboldHome:build()
         files = self.all_books,
         state = prev_state,
         onTapFile = function(file) KoboldReader.tapOpen(self, file) end,
-        -- Holding a book opens its details page directly (no menu of rows).
-        onHoldFile = function(file, _anchor)
-            require("kobold.ui.book_details").show(file, self, function()
-                if self.onKoboldReturn then self:onKoboldReturn() end
-            end)
-        end,
+        -- Holding a book opens its menu (View Details, View Annotations, Collection, Edit).
+        onHoldFile = function(file, _anchor) self:openBookMenu(file) end,
     }
     self.top_rect   = Geom:new{ x = margin, y = y_read, w = content_w, h = read_h }
     self.shelf_rect = Geom:new{ x = margin, y = y_lib, w = content_w, h = shelf_h }
@@ -369,11 +374,15 @@ function KoboldHome:build()
     self.card_hits, self.card_file, self.card_first_row = nil, nil, nil
     -- Whatever the clock card had (and its minute tick) goes: it is made again below if it is on.
     self:cancelClock()
-    self.clock_holder, self.clock_args, self.clock_sig, self.clock_hits = nil, nil, nil, nil
+    self.clock_holder, self.clock_args, self.clock_sig = nil, nil, nil
+    self.goal_sig = nil   -- set again by buildGoalCard when the Daily goal card is the top
     local top_widget
     if clock_mode then
         L.x, L.y = margin, y_read
-        top_widget = self:buildClockCard(current, L)
+        top_widget = self:buildClockCard(L)
+    elseif goal_mode then
+        L.x, L.y = margin, y_read
+        top_widget = self:buildGoalCard(L)
     elseif card_mode then
         L.x, L.y = margin, y_read
         top_widget = self:buildCurrentCard(current, L)
@@ -433,37 +442,25 @@ function KoboldHome:build()
     end
 
     if clock_mode then
-        -- Only the controls row responds to touch (play pill, annotations, edit);
-        -- the quote box itself does nothing.
+        -- The clock card has nothing to tap: only the marks of the top of Home answer.
         self.reading_rect = nil
-        local function openClockDetails(start_view)
-            if not self.clock_file then return end
-            require("kobold.ui.book_details").show(self.clock_file, self, function()
-                if self.onKoboldReturn then self:onKoboldReturn() end
-            end, nil, start_view)
-        end
         -- the "Your Books" zone of the row of recent books does not stay here
         KoboldTaps.add(self, "KoboldTopHeader", 0, 0, 0, 0, function() end)
         KoboldTaps.add(self, "KoboldTopRow", margin, y_read, content_w, read_h, function(ges)
+            pagerTap(ges)
+        end)
+        KoboldTaps.hold(self, "KoboldTopRowHold", margin, y_read, content_w, read_h, function() end)
+    elseif goal_mode then
+        -- The Daily goal card: a tap anywhere on it opens the Goals screen of the statistics.
+        self.reading_rect = nil
+        KoboldTaps.add(self, "KoboldTopHeader", 0, 0, 0, 0, function() end)
+        KoboldTaps.add(self, "KoboldTopRow", margin, y_read, content_w, read_h, function(ges)
             if pagerTap(ges) then return end
-            local h, pos = self.clock_hits, ges.pos
-            if not (h and self.clock_file) then return end
-            if pos:intersectWith(h.annot) then
-                openClockDetails("annotations")
-            elseif pos:intersectWith(h.edit) then
-                openClockDetails("edit")
-            elseif pos:intersectWith(h.read) then
-                KoboldReader.tapOpen(self, self.clock_file)
-            end
+            UIManager:nextTick(function()
+                pcall(function() require("kobold.ui.general_stats").show{ goals = true } end)
+            end)
         end)
-        KoboldTaps.hold(self, "KoboldTopRowHold", margin, y_read, content_w, read_h, function(ges)
-            if inPager(ges) then return end
-            local h, pos = self.clock_hits, ges.pos
-            if not (h and self.clock_file) then return end
-            if pos:intersectWith(h.read) or pos:intersectWith(h.annot) or pos:intersectWith(h.edit) then
-                openClockDetails()
-            end
-        end)
+        KoboldTaps.hold(self, "KoboldTopRowHold", margin, y_read, content_w, read_h, function() end)
     elseif card_mode then
         -- One zone for the whole card (the same ids as the row, which they replace).
         self.reading_rect = nil
@@ -489,7 +486,7 @@ function KoboldHome:build()
         end)
         KoboldTaps.hold(self, "KoboldTopRowHold", margin, y_read, content_w, read_h, function(ges)
             if inPager(ges) then return end
-            if self.card_file then openDetails() end
+            if self.card_file then self:openBookMenu(self.card_file) end
         end)
     else
         self.reading_rect = Geom:new{ x = 0, y = y_read, w = content_w + 2 * margin, h = read_h }
@@ -520,9 +517,7 @@ function KoboldHome:build()
             if inPager(ges) then return end
             local item = coverAt(ges)
             if not item then return end
-            require("kobold.ui.book_details").show(item.file, self, function()
-                if self.onKoboldReturn then self:onKoboldReturn() end
-            end)
+            self:openBookMenu(item.file)
         end)
     end
 
@@ -542,9 +537,10 @@ function KoboldHome:build()
         OverlapGroup:new{
             dimen = Geom:new{ w = W, h = H },
             body,
-            -- With the current book card on show, the mini cover of the last book
-            -- would be the same book twice: it is left out.
-            KoboldNav.attach(self, W, H, "home", { no_cover = card_mode and true or false }),
+            -- The mini cover of the last book is always there, whatever the top of Home
+            -- shows (with the current book card it is the same book twice, but it does not
+            -- come and go while the top is changed).
+            KoboldNav.attach(self, W, H, "home"),
         },
     }
 end
@@ -638,22 +634,10 @@ end
 -- The Clock card (home_clock.lua) at the top of Home. It remembers what it
 -- needs to be drawn again each minute (clock_args) and sits in a holder whose
 -- only child is swapped, so a new minute does not build the whole of Home.
--- `item` is the book being read: the pill on top says its title and opens it.
-function KoboldHome:buildClockCard(item, L)
-    local file, book_title
-    if item and item.file then
-        file = item.file
-        local ok_m, meta = pcall(LibraryShelf.bookMeta, file)
-        meta = (ok_m and type(meta) == "table") and meta or {}
-        book_title = (not meta.pending and meta.title) or self:titleOf(item)
-    end
-    self.clock_file = file
-    self.clock_args = { x = L.x, y = L.y, w = L.content_w, h = L.read_h, file = file, book_title = book_title,
-        pager_w = L.pager_w }
-    local args = { w = L.content_w, h = L.read_h, now = os.time(), file = file, book_title = book_title,
-        pager_w = L.pager_w }
-    local card, rel_hits = require("kobold.ui.home_clock").build(args)
-    self:setClockHits(rel_hits)
+function KoboldHome:buildClockCard(L)
+    self.clock_args = { x = L.x, y = L.y, w = L.content_w, h = L.read_h }
+    local args = { w = L.content_w, h = L.read_h, now = os.time() }
+    local card = require("kobold.ui.home_clock").build(args)
     self.clock_holder = KoboldWidgets.fixed(L.content_w, L.read_h, card)
     self.clock_minute = math.floor(args.now / 60)
     self.clock_sig = self:clockSig()
@@ -661,18 +645,30 @@ function KoboldHome:buildClockCard(item, L)
     return self.clock_holder
 end
 
--- Translates the controls' card-relative rects into screen coordinates for taps.
-function KoboldHome:setClockHits(rel_hits)
-    local a = self.clock_args
-    if not (a and rel_hits) then self.clock_hits = nil; return end
-    local function shift(r)
-        return Geom:new{ x = a.x + r.x, y = a.y + r.y, w = r.w, h = r.h }
-    end
-    self.clock_hits = {
-        read  = shift(rel_hits.read),
-        annot = shift(rel_hits.annot),
-        edit  = shift(rel_hits.edit),
+-- The Daily goal card (home_goal.lua) at the top of Home: today against the goal and the streak, on the
+-- whole height of the top of Home. It needs no book.
+-- The menu of holding a book anywhere on Home (the row of recent books, the current book card, the
+-- shelf): View Details, View Annotations, Collection and Edit. After it changed something Home loads
+-- its data again.
+function KoboldHome:openBookMenu(file)
+    require("kobold.ui.book_menu").show{
+        file = file, screen = self,
+        on_change = function()
+            if self.onKoboldReturn then self:onKoboldReturn() end
+        end,
     }
+end
+
+function KoboldHome:buildGoalCard(L)
+    local args = { w = L.content_w, h = L.read_h }
+    -- what the card was drawn from: paintTo draws it again when it is not the same (see HomeGoal.signature)
+    local ok_sig, sig = pcall(require("kobold.ui.home_goal").signature)
+    self.goal_sig = ok_sig and sig or nil
+    local ok, card = pcall(require("kobold.ui.home_goal").build, args)
+    if not ok or not card then
+        card = KoboldWidgets.fixed(L.content_w, L.read_h, VerticalSpan:new{ width = 0 })
+    end
+    return KoboldWidgets.fixed(L.content_w, L.read_h, card)
 end
 
 -- What the card depends on besides the minute, to notice a change in Settings.
@@ -686,13 +682,11 @@ function KoboldHome:refreshClockCard()
     if not (self.clock_holder and self.clock_args) then return false end
     local a = self.clock_args
     local now = os.time()
-    local ok, card, rel_hits = pcall(require("kobold.ui.home_clock").build,
-        { w = a.w, h = a.h, now = now, file = a.file, book_title = a.book_title, pager_w = a.pager_w })
+    local ok, card = pcall(require("kobold.ui.home_clock").build, { w = a.w, h = a.h, now = now })
     if not ok or not card then return false end
     local old = self.clock_holder[1]
     self.clock_holder[1] = card
     if old and old.free then pcall(old.free, old) end
-    self:setClockHits(rel_hits)
     self.clock_minute = math.floor(now / 60)
     self:refreshStatusClock()
     return true

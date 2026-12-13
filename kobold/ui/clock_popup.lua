@@ -3,9 +3,11 @@
 -- under the bar, in the same rounded box style as the other popups. It only
 -- shows: the time (as KOReader is set to show it), the weekday and the full
 -- date with the year. What the bar itself shows, and in which layout, is
--- chosen in Settings > General > Status bar. A tap anywhere closes it.
+-- chosen in Settings > General > Status bar. Below: the 24-hour switch and a row that opens the
+-- reading statistics. A tap anywhere else closes it.
 
 local Blitbuffer      = require("ffi/blitbuffer")
+local CenterContainer = require("ui/widget/container/centercontainer")
 local Device          = require("device")
 local Event           = require("ui/event")
 local FrameContainer  = require("ui/widget/container/framecontainer")
@@ -33,6 +35,29 @@ local KoboldClockPopup = InputContainer:extend{
 
 local function is24Hour()
     return not (G_reader_settings and G_reader_settings:isTrue("twelve_hour_clock"))
+end
+
+-- The row that opens the reading statistics (ui/general_stats.lua): its own icon, the
+-- name and a chevron, like the rows of a menu.
+local function statsRow(inner, h)
+    local icon_size, gap = Screen:scaleBySize(22), Screen:scaleBySize(12)
+    local chevron_size = Screen:scaleBySize(18)
+    local label = TextWidget:new{
+        text = _("Statistics"), face = KoboldWidgets.face(19), bold = true,
+        max_width = inner - icon_size - chevron_size - 2 * gap,
+    }
+    local filler = math.max(0, inner - icon_size - gap - label:getSize().w - chevron_size)
+    return CenterContainer:new{
+        dimen = Geom:new{ w = inner, h = h },
+        HorizontalGroup:new{
+            align = "center",
+            KoboldWidgets.customIcon("stats", icon_size, "appbar.menu"),
+            HorizontalSpan:new{ width = gap },
+            label,
+            HorizontalSpan:new{ width = filler },
+            KoboldWidgets.customIcon("chevron-right", chevron_size, "chevron.right"),
+        },
+    }
 end
 
 function KoboldClockPopup:build()
@@ -85,6 +110,7 @@ function KoboldClockPopup:build()
         divider,
         VerticalSpan:new{ width = below_line },
         KoboldWidgets.switchRow(inner, row_h, _("24-hour clock"), is24Hour()),
+        statsRow(inner, row_h),
     }
 
     local box = FrameContainer:new{
@@ -98,11 +124,18 @@ function KoboldClockPopup:build()
     self.frame_dimen = Geom:new{ x = fx, y = fy, w = fw, h = fh }
 
     local line_y = fy + border + pad + header:getSize().h + above_line
+    local rows_y = line_y + line_h + below_line
     self.toggle_rect = Geom:new{
         x = fx,
         y = line_y,
         w = fw,
-        h = (fy + fh) - line_y,
+        h = (rows_y + row_h) - line_y,
+    }
+    self.stats_rect = Geom:new{
+        x = fx,
+        y = rows_y + row_h,
+        w = fw,
+        h = (fy + fh) - (rows_y + row_h),
     }
     return KoboldPopup.place(self.dimen, fx, fy, box, KoboldPopup.anchor("clock"))
 end
@@ -136,6 +169,12 @@ function KoboldClockPopup:onTapClock(_, ges)
         end
         UIManager:broadcastEvent(Event:new("KoboldSettingsChanged"))
         self:refresh()
+        return true
+    end
+    if ges and ges.pos and self.stats_rect and ges.pos:intersectWith(self.stats_rect) then
+        -- the popup closes and the statistics open over the screen below it
+        self:onClose()
+        UIManager:nextTick(function() require("kobold.ui.general_stats").show() end)
         return true
     end
     return self:onClose()

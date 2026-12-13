@@ -379,8 +379,8 @@ end
 
 -- ── The Statistics tab ────────────────────────────────────────────────────
 -- Reading numbers of this one book (kobold/data/stats.lua, bookStats): a card
--- with the big numbers (time read, pages, days and, when it can be told, the
--- time left), a card with the last 7 days as soft bars (today in black; tap a
+-- with the big numbers (time read and, right beside it when it can be told, the
+-- estimated time left, then pages and days), a card with the last 7 days as soft bars (today in black; tap a
 -- day to see its minutes) with the daily average and the time per page under
 -- the bars and, if there is room, First read and Last read in one line.
 -- Nothing to show yet: one calm card that says so.
@@ -852,20 +852,21 @@ local function statsBody(data, o, w, body_h, M, last_level, sel, x0, body_y)
         }
     end
 
-    -- the time left to finish: the pace of this book times what is not read
-    -- yet (the fourth big number, when it can be told)
+    -- the time left to finish: the pace of this book (the seconds each page has taken, the same
+    -- average KOReader uses for its own estimate) times what is not read yet. It goes right beside
+    -- Time read when it can be told (a book that is under way, with some reading behind it).
     local rate = (data.pages > 0) and (data.seconds / data.pages) or nil
     local book_pages = data.book_pages or o.page_count
     local cells = {
         { value = durationText(data.seconds), caption = _("Time read") },
-        { value = tostring(data.pages), caption = _("Pages read") },
-        { value = tostring(data.days), caption = _("Reading days") },
     }
     if rate and o.status ~= "complete" and o.frac > 0 and o.frac < 1 and book_pages and book_pages > 0 then
         cells[#cells + 1] = {
             value = "~" .. durationText(rate * book_pages * (1 - o.frac)), caption = _("Time left"),
         }
     end
+    cells[#cells + 1] = { value = tostring(data.pages), caption = _("Pages read") }
+    cells[#cells + 1] = { value = tostring(data.days), caption = _("Reading days") }
     local summary = statsSummary(cells, w, M)
     local summary_h = summary:getSize().h
 
@@ -6406,6 +6407,16 @@ function KoboldBookDetails:openCollectionsPicker()
             end
         end,
     }
+end
+
+-- The same picker without the details page: what a book's menu (book_menu.lua) opens on its Collection
+-- row. `on_change` runs after Save, so the list behind it reloads.
+function KoboldBookDetails.pickCollections(file, on_change)
+    local stub = { file = file, changed = false }
+    function stub:refresh()
+        if on_change then pcall(on_change) end
+    end
+    KoboldBookDetails.openCollectionsPicker(stub)
 end
 
 -- Copy and Cut: a full-screen list of folders to choose the destination (the

@@ -905,7 +905,7 @@ function KoboldMyBooks:buildGroupHeader()
     }
 end
 
--- The four tabs over a full-width light rule. The selected tab is bold with
+-- The tabs over a light rule that spans the whole screen width. The selected tab is bold with
 -- a black bar that sits on the rule. Records each tab's tap rectangle.
 function KoboldMyBooks:buildTabs()
     local L = self.L
@@ -956,15 +956,17 @@ function KoboldMyBooks:buildTabs()
         self.tab_hits[i] = Geom:new{ x = x - half, y = L.y_tabs, w = w + 2 * half, h = L.tabs_h }
         x = x + w + tab_gap
     end
+    -- The rule runs edge to edge, past the side margins (the screen's body is
+    -- padded by `margin`, so it starts that far to the left), like the divider
+    -- under Kindle's tabs. It goes first so the selected tab's bar paints over it.
+    local rule = LineWidget:new{
+        dimen = Geom:new{ w = L.W, h = L.tab_rule_h },
+        background = Blitbuffer.COLOR_LIGHT_GRAY,
+    }
+    rule.overlap_offset = { -L.margin, L.tabs_h - L.tab_rule_h }
     return OverlapGroup:new{
         dimen = Geom:new{ w = L.content_w, h = L.tabs_h },
-        VerticalGroup:new{
-            VerticalSpan:new{ width = L.tabs_h - L.tab_rule_h },
-            LineWidget:new{
-                dimen = Geom:new{ w = L.content_w, h = L.tab_rule_h },
-                background = Blitbuffer.COLOR_LIGHT_GRAY,
-            },
-        },
+        rule,
         row,
     }
 end
@@ -1002,6 +1004,47 @@ function KoboldMyBooks:buildPill(label, icon, icon_first, max_text_w, dark)
         content,
     }
     return pill, pill:getSize().w
+end
+
+-- The quiet status line of the row under the tabs, for the views that have
+-- nothing of their own there (Books, Series, Authors, Genres, an open group):
+-- how many there are and in which order, e.g. "128 books · Newest added".
+-- Tapping it opens the adjust sheet (see buildPills). nil when there is no list.
+function KoboldMyBooks:statusText()
+    if type(self.list) ~= "table" then return nil end
+    local n = #self.list
+    local count, order
+    if self:showsGroups() then
+        if self.tab == "series" then
+            count = (n == 1) and _("1 series") or (n .. _(" series"))
+        elseif self.tab == "authors" then
+            count = (n == 1) and _("1 author") or (n .. _(" authors"))
+        elseif self.tab == "genres" then
+            count = (n == 1) and _("1 genre") or (n .. _(" genres"))
+        else
+            return nil
+        end
+        -- these lists are always in A-Z order unless Z-A is chosen
+        order = (self.group_sort == "name_desc") and _("Z-A") or _("A-Z")
+    else
+        count = countText(n)
+        local labels = {
+            recent = _("Recent"), oldest = _("Oldest"),
+            added_newest = _("Newest added"), added_oldest = _("Oldest added"),
+        }
+        local parts = {}
+        if self.sort and labels[self.sort] then parts[#parts + 1] = labels[self.sort] end
+        if self.alpha then parts[#parts + 1] = (self.alpha == "za") and _("Z-A") or _("A-Z") end
+        if #parts > 0 then
+            order = table.concat(parts, ", ")
+        elseif self.tab == "books" then
+            order = labels.added_newest      -- nothing chosen: newest added first
+        elseif self.tab == "collections" then
+            order = _("A-Z")                 -- a collection's books are in title order
+        end                                  -- (a series or an author keeps its own order)
+    end
+    if order then return count .. "  \u{00B7}  " .. order end
+    return count
 end
 
 -- The grey pill (or label) on the left of the row for the current view: the
@@ -1162,6 +1205,33 @@ function KoboldMyBooks:buildPills()
     for _i, spec in ipairs(specs) do
         local pill, w = buildSpec(spec)
         entries[#entries + 1] = { widget = pill, w = w, action = spec.action }
+    end
+
+    -- With nothing of its own on the left (see leftSpecs) and no filters, the row
+    -- is not left empty: it shows the status line (count and order), and tapping
+    -- it opens the adjust sheet. Files and Collections keep their own button.
+    if #entries == 0 and not filtering then
+        local text = self:statusText()
+        if text then
+            local gap_w = Screen:scaleBySize(6)
+            -- bigger and black: on an e-reader the small grey text of this line was hard to read
+            local label = TextWidget:new{
+                text = text, face = KoboldWidgets.face(17),
+                fgcolor = Blitbuffer.COLOR_BLACK,
+                max_width = math.max(Screen:scaleBySize(80), limit - L.margin - icon_size - gap_w),
+            }
+            local content = HorizontalGroup:new{
+                align = "center", label,
+                HorizontalSpan:new{ width = gap_w },
+                KoboldWidgets.chevronDown(icon_size),
+            }
+            local w = content:getSize().w
+            entries[1] = {
+                widget = CenterContainer:new{ dimen = Geom:new{ w = w, h = L.pills_h }, content },
+                w = w,
+                action = function() self:showViewDialog() end,
+            }
+        end
     end
 
     self.pill_pages = 1
@@ -1363,18 +1433,13 @@ function KoboldMyBooks:onListHold(pos)
     elseif self.tab == "collections" and not self.group then
         self:showCollectionOptions(item, self:rowRect(pos), "side")
     elseif not self:showsGroups() and item.file then
-        if self:inCollection() or self:inUncollected() then
-            -- inside a collection or in Uncollected (they have the selection menu): the same menu as its "..."
-            self:openBookMenu(item.file, self:rowRect(pos), "side", item)
-        else
-            -- the other tabs have no selection menu: straight to the details page
-            self:openBookDetails(item.file)
-        end
+        -- every book: the same menu as its "..." (inside a collection or in Uncollected it also has
+        -- Select / Remove from collection; the other tabs have the four rows every book menu has)
+        self:openBookMenu(item.file, self:rowRect(pos), "side", item)
     end
 end
 
--- Holding a book in a tab without a selection menu (Books, Authors, Series,
--- Genres): its details page opens directly, with no menu of rows.
+-- The details page of a book (a tap on the details icon of a card; a hold opens the book menu now).
 function KoboldMyBooks:openBookDetails(file)
     require("kobold.ui.book_details").show(file, self, function() self:scheduleReload() end)
 end
@@ -1429,6 +1494,7 @@ end
 -- them (Add collection; see movedItems).
 function KoboldMyBooks:openMoreMenu(rect)
     local function settings() require("kobold.ui.settings").show() end
+    local function statistics() require("kobold.ui.general_stats").show() end
     local moved = self:movedItems()
     if self:inCollection() then
         -- Inside a collection: Select (to remove several books at once), Settings.
@@ -1438,6 +1504,7 @@ function KoboldMyBooks:openMoreMenu(rect)
                   Clipboard.enterSelect()
                   self:refresh()
               end },
+            { text = _("Statistics"), icon = { "stats", "list" }, action = statistics },
             { text = _("Settings"), icon = { "settings", "settings-2" }, action = settings },
         }
         for i, it in ipairs(moved) do table.insert(items, i, it) end
@@ -1458,6 +1525,7 @@ function KoboldMyBooks:openMoreMenu(rect)
         end
         items[#items + 1] = { text = _("Refresh library"), icon = { "refresh-cw", "undo" },
               action = function() self:refreshLibrary() end }
+        items[#items + 1] = { text = _("Statistics"), icon = { "stats", "list" }, action = statistics }
         items[#items + 1] = { text = _("Settings"), icon = { "settings", "settings-2" }, action = settings }
         require("kobold.ui.book_menu").show{ screen = self, anchor = rect, align = "right", items = items }
         return
@@ -1484,6 +1552,7 @@ function KoboldMyBooks:openMoreMenu(rect)
                 self:refresh()
             end }
     end
+    items[#items + 1] = { text = _("Statistics"), icon = { "stats", "list" }, action = statistics }
     items[#items + 1] = { text = _("Settings"), icon = { "settings", "settings-2" }, action = settings }
     require("kobold.ui.book_menu").show{ screen = self, anchor = rect, align = "right", items = items }
 end
@@ -2199,11 +2268,8 @@ function KoboldMyBooks:onGridHold(pos)
         end
         return
     end
-    if self.tab == "files" or self:inCollection() or self:inUncollected() then
-        self:openGridMenu(item, col, cell_x, cell_y)
-    else
-        self:openBookDetails(item.file)
-    end
+    -- a book, wherever it is: its menu (the same as its "..." corner)
+    self:openGridMenu(item, col, cell_x, cell_y)
 end
 
 -- A tap on the side bar: the arrows turn one page, a tap on the track jumps
