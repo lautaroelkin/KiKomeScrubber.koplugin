@@ -1198,11 +1198,17 @@ msgstr "Otros"
 msgid "Advanced settings"
 msgstr "Ajustes avanzados"
 
-msgid "Opening and closing"
-msgstr "Apertura y cierre"
+msgid "Book open/close banners"
+msgstr "Carteles al abrir y cerrar libros"
 
-msgid "An \"Opening\" pill on the book's cover and a small \"Closing\" pill instead of KOReader's messages. Off: the same as KOReader."
-msgstr "Una etiqueta «Abriendo» sobre la portada del libro y una pequeña etiqueta «Cerrando» en lugar de los mensajes de KOReader. Desactivado: igual que KOReader."
+msgid "Shows an \"Opening\" banner on the book's cover when you open a book and a \"Closing\" one when you leave it, instead of KOReader's messages. Off: the same as KOReader."
+msgstr "Muestra un cartel «Abriendo» sobre la portada al abrir un libro y uno «Cerrando» al salir, en lugar de los mensajes de KOReader. Desactivado: igual que KOReader."
+
+msgid "Tap to select, tap again to open"
+msgstr "Tocar para seleccionar, tocar de nuevo para abrir"
+
+msgid "The first tap on a book only selects it, with a thick black outline around its cover; a second tap opens it. Off: one tap opens the book."
+msgstr "El primer toque sobre un libro solo lo selecciona, con un contorno negro grueso alrededor de su portada; un segundo toque lo abre. Desactivado: un solo toque abre el libro."
 
 msgid "Instant exit from books"
 msgstr "Salida instantánea de los libros"
@@ -1309,11 +1315,11 @@ msgstr "Tablas de los estantes"
 msgid "The boards the books stand on in Grid view. Off: the books show without them."
 msgstr "Las tablas sobre las que se apoyan los libros en la vista de cuadrícula. Desactivado: los libros se muestran sin ellas."
 
-msgid "List the To be read collection here, on Home. Off: it is hidden from this Collections. The Library has its own switch in Library options > Tabs > Collections."
-msgstr "Muestra la colección Por leer aquí, en el Inicio. Desactivado: queda oculta en estas Colecciones. La biblioteca tiene su propio interruptor en Opciones de la biblioteca > Pestañas > Colecciones."
+msgid "List the To be read collection here, on Home. Off: it is hidden from this Collections. The Library has its own switch in Library > Tabs > Collections."
+msgstr "Muestra la colección Por leer aquí, en el Inicio. Desactivado: queda oculta en estas Colecciones. La biblioteca tiene su propio interruptor en Biblioteca > Pestañas > Colecciones."
 
-msgid "List the Favorites collection here, on Home. Off: it is hidden from this Collections. The Library has its own switch in Library options > Tabs > Collections."
-msgstr "Muestra la colección Favoritos aquí, en el Inicio. Desactivado: queda oculta en estas Colecciones. La biblioteca tiene su propio interruptor en Opciones de la biblioteca > Pestañas > Colecciones."
+msgid "List the Favorites collection here, on Home. Off: it is hidden from this Collections. The Library has its own switch in Library > Tabs > Collections."
+msgstr "Muestra la colección Favoritos aquí, en el Inicio. Desactivado: queda oculta en estas Colecciones. La biblioteca tiene su propio interruptor en Biblioteca > Pestañas > Colecciones."
 
 msgid "Chip"
 msgstr "Etiqueta"
@@ -1915,8 +1921,8 @@ msgstr "No recopilado"
 msgid "A list in the Library's Collections with the books that are in no collection. A book leaves it when you add it to one. Off: the list is hidden there. Home has its own switch in Shelves."
 msgstr "Una lista en las Colecciones de la biblioteca con los libros que no están en ninguna colección. Un libro sale de ella cuando lo añades a una. Desactivado: la lista queda oculta allí. El Inicio tiene su propio interruptor en Estantes."
 
-msgid "A list in this Collections, on Home, with the books that are in no collection. A book leaves it when you add it to one. Off: the list is hidden here. The Library has its own switch in Library options > Tabs > Collections."
-msgstr "Una lista en estas Colecciones, en el Inicio, con los libros que no están en ninguna colección. Un libro sale de ella cuando lo añades a una. Desactivado: la lista queda oculta aquí. La biblioteca tiene su propio interruptor en Opciones de la biblioteca > Pestañas > Colecciones."
+msgid "A list in this Collections, on Home, with the books that are in no collection. A book leaves it when you add it to one. Off: the list is hidden here. The Library has its own switch in Library > Tabs > Collections."
+msgstr "Una lista en estas Colecciones, en el Inicio, con los libros que no están en ninguna colección. Un libro sale de ella cuando lo añades a una. Desactivado: la lista queda oculta aquí. La biblioteca tiene su propio interruptor en Biblioteca > Pestañas > Colecciones."
 
 msgid "Top of Home"
 msgstr "Parte superior del Inicio"
@@ -2065,8 +2071,8 @@ msgstr "Se añadió %s a las colecciones."
 msgid "Uncollected leaves Collections. To turn it back on:\n1. More > Settings\n2. Shelves > Collections\n3. Under Show in Collections, switch on Uncollected"
 msgstr "No recopilado sale de Colecciones. Para volver a activarlo:\n1. Más > Ajustes\n2. Estantes > Colecciones\n3. En Mostrar en Colecciones, activa No recopilado"
 
-msgid "Uncollected leaves Collections. To turn it back on:\n1. More > Settings\n2. Library options > Tabs > Collections\n3. Under Show in Collections, switch on Uncollected"
-msgstr "No recopilado sale de Colecciones. Para volver a activarlo:\n1. Más > Ajustes\n2. Opciones de la biblioteca > Pestañas > Colecciones\n3. En Mostrar en Colecciones, activa No recopilado"
+msgid "Uncollected leaves Collections. To turn it back on:\n1. More > Settings\n2. Library > Tabs > Collections\n3. Under Show in Collections, switch on Uncollected"
+msgstr "No recopilado sale de Colecciones. Para volver a activarlo:\n1. Más > Ajustes\n2. Biblioteca > Pestañas > Colecciones\n3. En Mostrar en Colecciones, activa No recopilado"
 
 msgid "Leave KiKome?"
 msgstr "¿Salir de KiKome?"
@@ -2267,8 +2273,8 @@ msgstr "%s desactivado."
 msgid "%s leaves Collections. To turn it back on:\n1. More > Settings\n2. Shelves > Collections\n3. Under Show in Collections, switch on %s"
 msgstr "%s sale de Colecciones. Para volver a activarlo:\n1. Más > Ajustes\n2. Estantes > Colecciones\n3. En Mostrar en Colecciones, activa %s"
 
-msgid "%s leaves Collections. To turn it back on:\n1. More > Settings\n2. Library options > Tabs > Collections\n3. Under Show in Collections, switch on %s"
-msgstr "%s sale de Colecciones. Para volver a activarlo:\n1. Más > Ajustes\n2. Opciones de la biblioteca > Pestañas > Colecciones\n3. En Mostrar en Colecciones, activa %s"
+msgid "%s leaves Collections. To turn it back on:\n1. More > Settings\n2. Library > Tabs > Collections\n3. Under Show in Collections, switch on %s"
+msgstr "%s sale de Colecciones. Para volver a activarlo:\n1. Más > Ajustes\n2. Biblioteca > Pestañas > Colecciones\n3. En Mostrar en Colecciones, activa %s"
 
 msgid "Actions Manager"
 msgstr "Gestor de acciones"
@@ -2581,3 +2587,168 @@ msgstr "Todavía no terminaste ningún libro en %d."
 
 msgid "%s today"
 msgstr "%s hoy"
+
+msgid "Search settings"
+msgstr "Buscar en los ajustes"
+
+msgid "Menu search"
+msgstr "Búsqueda en menús"
+
+msgid "KOReader"
+msgstr "KOReader"
+
+msgid "Layout"
+msgstr "Diseño"
+
+msgid "Rows"
+msgstr "Filas"
+
+msgid "Columns"
+msgstr "Columnas"
+
+msgid "Done"
+msgstr "Listo"
+
+msgid "Automatic fits the screen, so the drawing is only approximate."
+msgstr "Automático se ajusta a la pantalla, así que el dibujo es solo aproximado."
+
+msgid "Automatic fits this screen: the drawing shows what it comes to."
+msgstr "Automático se ajusta a esta pantalla: el dibujo muestra cómo queda."
+
+msgid "Home and the Library lay out like this when you go back to them."
+msgstr "Inicio y la Biblioteca se acomodan así cuando volvés a ellos."
+
+msgid "Rows and columns of a page of Home and of the Library, in list and in grid, with a drawing that shows how it will look."
+msgstr "Filas y columnas de una página de Inicio y de la Biblioteca, en lista y en cuadrícula, con un dibujo que muestra cómo va a quedar."
+
+msgid "Home and the Library will lay out like this once you confirm."
+msgstr "Inicio y la Biblioteca se van a acomodar así cuando confirmes."
+
+msgid "In landscape the layout adjusts automatically. Rotate to portrait to change it."
+msgstr "En horizontal se ajusta automáticamente. Girá a vertical para cambiarlo."
+
+msgid "A mix of Kindle and Kobo for KOReader: a Home with swipeable recent books, My Books, and page navigation and annotation browsing."
+msgstr "Una mezcla de Kindle y Kobo para KOReader: un Inicio con libros recientes deslizables, Mis libros, navegación por páginas y exploración de anotaciones."
+
+msgid "Device"
+msgstr "Dispositivo"
+
+msgid "Screen and lights"
+msgstr "Pantalla y luces"
+
+msgid "File browser"
+msgstr "Explorador de archivos"
+
+msgid "Reader"
+msgstr "Lector"
+
+msgid "Reflowable documents (epub, fb2, txt…)"
+msgstr "Documentos de texto adaptable (epub, fb2, txt…)"
+
+msgid "Fixed layout documents (pdf, djvu, pics…)"
+msgstr "Documentos de diseño fijo (pdf, djvu, imágenes…)"
+
+msgid "Literary clock (only English)"
+msgstr "Reloj literario (solo en inglés)"
+
+msgid "What Home shows above the shelves: turn on one or more views and put them in the order you like. The first one opens by default."
+msgstr "Lo que Inicio muestra arriba de los estantes: activá una o más vistas y ordenalas como quieras. La primera se abre por defecto."
+
+msgid "Your actions (a name, an icon and what they run) and where they show: Home and the Action center."
+msgstr "Tus acciones (un nombre, un ícono y lo que ejecutan) y dónde aparecen: Inicio y el Centro de acciones."
+
+msgid "A first tab in KOReader's menu, on Home and in books: its switch and its pages (Quick settings, Current book, Recent books), which are on and in what order."
+msgstr "Una primera pestaña en el menú de KOReader, en Inicio y en los libros: su interruptor y sus páginas (Ajustes rápidos, Libro actual, Libros recientes), cuáles están activas y en qué orden."
+
+msgid "The actions you made: a name, an icon and what they run. Make new ones, change or delete them."
+msgstr "Las acciones que creaste: un nombre, un ícono y lo que ejecutan. Creá nuevas, cambialas o borralas."
+
+msgid "Which actions the Action center shows, and in what order."
+msgstr "Qué acciones muestra el Centro de acciones y en qué orden."
+
+msgid "Adds a first tab to KOReader's menu, on Home and in books, with quick settings, the book you are reading and your recent books. The other tabs stay next to it, unless you tap Hide there."
+msgstr "Agrega una primera pestaña al menú de KOReader, en Inicio y en los libros, con ajustes rápidos, el libro que estás leyendo y tus libros recientes. Las otras pestañas quedan al lado, salvo que toques Ocultar ahí."
+
+msgid "The other tabs of KOReader's menu go and only the Action center stays, as with the Hide button."
+msgstr "Las otras pestañas del menú de KOReader se van y queda solo el Centro de acciones, como con el botón Ocultar."
+
+msgid "Turn on the views you want and put them in order. The first one is shown when Home opens; swipe or tap the dots in the status bar to switch."
+msgstr "Activá las vistas que quieras y ordenalas. La primera se muestra al abrir Inicio; deslizá o tocá los puntos de la barra de estado para cambiar."
+
+msgid "Views"
+msgstr "Vistas"
+
+msgid "At least one option must stay on."
+msgstr "Al menos una opción tiene que quedar activada."
+
+msgid "24-hour clock"
+msgstr "Reloj de 24 horas"
+
+msgid "vs the previous month"
+msgstr "vs. el mes anterior"
+
+msgid "vs last year"
+msgstr "vs. el año pasado"
+
+msgid "Streak"
+msgstr "Racha"
+
+msgid "Days"
+msgstr "Días"
+
+msgid "Books read"
+msgstr "Libros leídos"
+
+msgid "Total time"
+msgstr "Tiempo total"
+
+msgid "Tap again for month total"
+msgstr "Tocá de nuevo para ver el total del mes"
+
+msgid "No reading on this day."
+msgstr "No hubo lectura este día."
+
+msgid "Best · %s"
+msgstr "Mejor · %s"
+
+msgid "Best day"
+msgstr "Mejor día"
+
+msgid "Best streak"
+msgstr "Mejor racha"
+
+msgid "Future month."
+msgstr "Mes futuro."
+
+msgid "No reading in this month."
+msgstr "No hubo lectura este mes."
+
+msgid "%s · Most read"
+msgstr "%s · Lo más leído"
+
+msgid "No reading in this year yet."
+msgstr "Todavía no hay lectura este año."
+
+msgid "Main menu"
+msgstr "Menú principal"
+
+msgid "Navigation"
+msgstr "Navegación"
+
+msgid "Tools"
+msgstr "Herramientas"
+
+msgid "Typesetting"
+msgstr "Composición del texto"
+
+msgid "Screenshot failed: "
+msgstr "Falló la captura de pantalla: "
+
+msgid "All results"
+msgstr "Todos los resultados"
+
+msgid "KOReader tabs"
+msgstr "Pestañas de KOReader"
+
+msgid "New search"
+msgstr "Nueva búsqueda"
