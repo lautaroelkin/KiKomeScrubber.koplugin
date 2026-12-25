@@ -40,7 +40,7 @@ function Splash:init()
     -- The largest cover (2:3) that leaves room around it and for the pill.
     local cover_h = math.min(math.floor(H * 0.6), math.floor(W * 0.74 * 1.5))
     local cover_w = math.floor(cover_h / 1.5)
-    local cover = Rounded.cover(self.file, cover_w, cover_h, { outline = true })
+    local cover = Rounded.cover(self.file, cover_w, cover_h, { outline = true, no_select = true })
     local sw, sh = KoboldWidgets.coverBox(self.file, cover_w, cover_h)
     sw, sh = math.min(sw or cover_w, cover_w), math.min(sh or cover_h, cover_h)
     -- What goes under the cover: the "Opening" pill, or a round close button.

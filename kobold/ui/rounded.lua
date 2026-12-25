@@ -318,7 +318,9 @@ function M.fillBottomBar(bb, x, y, w, h, r, color)
 end
 
 -- A cover drawn with its corners rounded. Same size as the cover inside.
-local RoundedCover = Widget:extend{ child = nil, line = 0 }
+-- `file` and `selectable`: a selected book (see KoboldWidgets.setSelectedFile) has its
+-- corners outlined black and thick, to match the frame makeCover paints on the sides.
+local RoundedCover = Widget:extend{ child = nil, line = 0, file = nil, selectable = false }
 
 function RoundedCover:getSize()
     return self.child:getSize()
@@ -330,7 +332,9 @@ function RoundedCover:paintTo(bb, x, y)
     local r = M.radiusFor(sz.w, sz.h)
     local snap = M.snapCorners(bb, x, y, sz.w, sz.h, r)
     self.child:paintTo(bb, x, y)
-    M.finish(bb, x, y, sz.w, sz.h, r, self.line, snap)
+    local line = self.line
+    if self.selectable then line = KoboldWidgets.lineFor(self.file, line) end
+    M.finish(bb, x, y, sz.w, sz.h, r, line, snap)
 end
 
 function RoundedCover:free()
@@ -340,7 +344,10 @@ end
 function M.cover(file, w, h, opts)
     local child = KoboldWidgets.makeCover(file, w, h, opts)
     if not M.enabled() then return child end
-    return RoundedCover:new{ child = child, line = KoboldWidgets.outlineWidth(opts) }
+    return RoundedCover:new{
+        child = child, line = KoboldWidgets.outlineWidth(opts),
+        file = file, selectable = file ~= nil and not (opts and opts.no_select),
+    }
 end
 
 return M

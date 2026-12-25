@@ -149,6 +149,7 @@ local Sheet = InputContainer:extend{
     bottom_corner = nil,  -- radius of the bottom corners when anchored to a window
     on_close = nil,       -- runs once when the sheet goes away
     on_clear = nil,       -- "Clear all" at the right of the title (see OptionSheet.show)
+    action = nil,         -- { label, on_tap }: the same underlined word, for something else
 }
 
 function Sheet:init()
@@ -241,8 +242,8 @@ function Sheet:build()
     -- Same size as the headings, so it sits on the line of "Sort & Filter" at the
     -- same height. A white copy of the text is for the pressed state (a black
     -- rectangle behind it).
-    local function clearButton(cy)
-        local label = _("Clear all")
+    local function clearButton(cy, word)
+        local label = word or _("Clear all")
         local text = keep(TextWidget:new{ text = label, face = KoboldWidgets.face(17) })
         local pressed = keep(TextWidget:new{ text = label, face = KoboldWidgets.face(17), fgcolor = WHITE })
         local ts = text:getSize()
@@ -257,6 +258,9 @@ function Sheet:build()
     end
     if self.on_clear and not heading_hosts and self:hasSelection() then
         self.clear_btn = clearButton(center)
+    elseif self.action then
+        self.clear_btn = clearButton(center, self.action.label)
+        self.clear_btn.on_tap = self.action.on_tap
     end
     local rule_y = center + U(24)
     self.rule = { x = U(17.5), y = rule_y, w = w - 2 * U(17.5), h = math.max(1, U(2)) }
@@ -465,7 +469,12 @@ function Sheet:onTapSheet(_ev, ges)
         UIManager:setDirty(self, "ui", self:region())
         UIManager:scheduleIn(0.15, function()
             self.clear_pressed = false
-            self:clearAll()
+            if cb.on_tap then
+                self:dismiss()
+                cb.on_tap()
+            else
+                self:clearAll()
+            end
         end)
         return true
     end
@@ -532,6 +541,8 @@ end
 -- opts.on_clear (optional): shows "Clear all", underlined, at the right of the
 -- title (or of a heading row with clear = true) while a toggle row has a choice on; tapping it clears every toggle row
 -- and calls on_clear once (it clears what the choices changed behind the sheet).
+-- opts.action (optional): { label, on_tap }, an underlined word in the same place; tapping it
+-- closes the sheet and runs on_tap.
 -- Without rows, a single row can be given as opts.options / opts.selected / opts.on_pick.
 function OptionSheet.show(opts)
     local rows = opts.rows or {
@@ -540,7 +551,7 @@ function OptionSheet.show(opts)
     local sheet = Sheet:new{
         title = opts.title or _("Options"), rows = rows,
         anchor = opts.anchor, corner = opts.radius, bottom_corner = opts.bottom_radius,
-        on_close = opts.on_close, on_clear = opts.on_clear,
+        on_close = opts.on_close, on_clear = opts.on_clear, action = opts.action,
     }
     -- The screen behind is darkened (a layer of its own under the sheet, see
     -- dim.lua), then the sheet is shown with its own area, not the whole

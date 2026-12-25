@@ -43,6 +43,7 @@ local ReadHistory     = require("readhistory")
 local ImageWidget     = require("ui/widget/imagewidget")
 local TextBoxWidget   = require("ui/widget/textboxwidget")
 local UIManager       = require("ui/uimanager")
+local KoboldPrefs     = require("kobold.data.prefs")
 local KoboldLibrary   = require("kobold.data.library")
 local lfs             = require("libs/libkoreader-lfs")
 local KoboldMeta      = require("kobold.meta")
@@ -441,6 +442,7 @@ function LibraryShelf:init()
     self.main_chips   = {}
     self.back_w       = nil
     self.grid_y       = 0
+    self.bar_y        = 0   -- where the side bar's room starts: under the chips, Back row or not
     self.total_pages  = 1
 
     if st.drill and st.drill.name then
@@ -1146,7 +1148,7 @@ end
 -- Where the bar's top edge is on screen (nil before the first draw).
 function LibraryShelf:barTop()
     if not self.dimen then return nil end
-    return self.dimen.y + self.grid_y + self.bar_inset
+    return self.dimen.y + self.bar_y + self.bar_inset
 end
 
 -- The strip a finger can touch to use the bar, in screen coordinates (a bit
@@ -1155,8 +1157,8 @@ function LibraryShelf:barRect()
     if not self.dimen then return nil end
     local x = self.dimen.x + self.body_w + math.floor(self.bar_gap / 2)
     return Geom:new{
-        x = x, y = self.dimen.y + self.grid_y,
-        w = self.dimen.x + self.width + self.bar_shift - x, h = self.height - self.grid_y,
+        x = x, y = self.dimen.y + self.bar_y,
+        w = self.dimen.x + self.width + self.bar_shift - x, h = self.height - self.bar_y,
     }
 end
 
@@ -1373,8 +1375,10 @@ function LibraryShelf:buildHeader()
         TextWidget:new{ text = _("Back"), face = KoboldWidgets.face(17) },
     }
     self.back_w = back:getSize().w + Screen:scaleBySize(28)
-    local name_w = math.max(self.width - self.back_w - Screen:scaleBySize(20), 50)
-    local label = flipArticle(title) .. "  \u{00B7}  " .. count .. (count == 1 and " book" or " books")
+    -- The row and its line end where the books end (body_w), not under the side bar: the bar keeps
+    -- the place it has without this row.
+    local name_w = math.max(self.body_w - self.back_w - Screen:scaleBySize(20), 50)
+    local label = flipArticle(title) .. "  \u{00B7}  " .. (count == 1 and _("1 book") or (count .. _(" books")))
     local row = HorizontalGroup:new{
         back,
         HorizontalSpan:new{ width = Screen:scaleBySize(28) },
@@ -1385,8 +1389,8 @@ function LibraryShelf:buildHeader()
     }
     return VerticalGroup:new{
         align = "left",
-        LeftContainer:new{ dimen = Geom:new{ w = self.width, h = self.chip_h }, row },
-        Rule:new{ width = self.width, height = math.max(1, Screen:scaleBySize(1)) },
+        LeftContainer:new{ dimen = Geom:new{ w = self.body_w, h = self.chip_h }, row },
+        Rule:new{ width = self.body_w, height = math.max(1, Screen:scaleBySize(1)) },
     }
 end
 
@@ -1674,7 +1678,7 @@ function LibraryShelf:shelfMetrics(scale)
         -- width, so another one fits across when there is room for it, instead
         -- of the width they freed turning into wide gaps between the books.
         local fit = KoboldMetrics.fitRow(self.body_w, base_gap, bw, nb)
-        if fit > nb then
+        if fit > nb and not self.cols_fixed then
             nb = fit
             nc = math.max(2, math.floor(nb * 3 / 4))
         end
@@ -1699,6 +1703,11 @@ end
 function LibraryShelf:setColumns(avail)
     local fixed = self.top_min + self.board_h + 2
     local nb = KoboldMetrics.gridCols(self.width, self.gap, avail, 0, 0, fixed, 1)
+    -- Covers across chosen in Settings > Appearance > Layout: they replace the number worked out
+    -- (and no column is added later when the covers shrink, see shelfMetrics).
+    local chosen = KoboldPrefs.layoutNumber("home_grid_cols", 2, 8)
+    self.cols_fixed = chosen ~= nil
+    if chosen then nb = chosen end
     self.cols_book = nb
     -- 3 cards stand where 4 books do
     self.cols_card = math.max(2, math.floor(nb * 3 / 4))
@@ -1716,6 +1725,13 @@ end
 function LibraryShelf:fitScale(entries, avail)
     local m = self:shelfMetrics(1)
     local fixed, flex = self.top_min + self.board_h, m.book.h
+    -- Rows chosen in Settings > Appearance > Layout: the covers get the size that makes exactly
+    -- that many fit (they never grow: with fewer rows than fit, the rest is air, see buildShelves).
+    local chosen = KoboldPrefs.layoutNumber("home_grid_rows", 1, 8)
+    if chosen then
+        local sc = (avail / chosen - fixed - 2) / flex
+        return math.max(0.35, math.min(1, sc))
+    end
     local rows = math.ceil(avail / (fixed + flex))
     if rows < 1 then return 1 end
     -- 2 px of slack per row, so rounding never pushes the last row off the page
@@ -1726,7 +1742,7 @@ function LibraryShelf:fitScale(entries, avail)
         -- that lets one more column in, take that size: the covers are only a
         -- little smaller (the rows still fit) and the gaps stay tight.
         local nb = self.cols_book or 4
-        if nb > 1 then
+        if nb > 1 and not self.cols_fixed then
             local base_gap = self.gap
             local wb = math.floor((self.body_w - base_gap * (nb - 1)) / nb)
             local bw = math.floor(wb * sc)
@@ -1807,10 +1823,11 @@ function LibraryShelf:buildShelves(entries, avail)
         r.h      = self.top_min + r.cell_h + self.board_h + r.cap_h
     end
 
-    -- Greedy page breaks
+    -- Greedy page breaks (and never more rows on a page than Settings > Appearance > Layout says)
+    local rows_chosen = KoboldPrefs.layoutNumber("home_grid_rows", 1, 8)
     local pages, pg, used = {}, nil, 0
     for i, r in ipairs(rows) do
-        if not pg or used + r.h > avail then
+        if not pg or used + r.h > avail or (rows_chosen and pg.last - pg.first + 1 >= rows_chosen) then
             pg = { first = i, last = i }
             pages[#pages + 1] = pg
             used = r.h
@@ -1914,15 +1931,19 @@ function LibraryShelf:buildShelves(entries, avail)
                 local item = e.data
                 local face = KoboldWidgets.face(14)
                 local line_h = math.floor((face.size or U(14)) * 1.3 + 0.5)
-                local label_h = 2 * line_h
+                -- One line on a horizontal screen: a second one runs into the shelf.
+                local label_lines = (Screen:getWidth() > Screen:getHeight()) and 1 or 2
+                local label_h = label_lines * line_h
                 local label_gap = U(6)
-                local content_h = w + label_gap + label_h
-                local icon_size = math.floor(w * 0.5)
+                -- the tile gets smaller when the row is too low for it and its name
+                local side = math.max(1, math.min(w, r.cell_h - label_gap - label_h))
+                local content_h = side + label_gap + label_h
+                local icon_size = math.floor(side * 0.5)
                 local tile
                 if item.add then
-                    tile = ActionTile:new{ size = w, add = true, icon = iconWidget("plus", icon_size, C_SECONDARY) }
+                    tile = ActionTile:new{ size = side, add = true, icon = iconWidget("plus", icon_size, C_SECONDARY) }
                 else
-                    tile = ActionTile:new{ size = w, icon = ActionIcon.widget(item.icon, icon_size), on = CustomActions.state(item) }
+                    tile = ActionTile:new{ size = side, icon = ActionIcon.widget(item.icon, icon_size), on = CustomActions.state(item) }
                 end
                 local label = TextBoxWidget:new{
                     text = item.add and _("Add") or item.name, face = face, width = w,
@@ -1939,7 +1960,7 @@ function LibraryShelf:buildShelves(entries, avail)
                     VerticalGroup:new{
                         align = "left",
                         VerticalSpan:new{ width = math.max(0, r.cell_h - content_h) },
-                        tile,
+                        CenterContainer:new{ dimen = Geom:new{ w = w, h = side }, tile },
                         VerticalSpan:new{ width = label_gap },
                         KoboldWidgets.fixed(w, label_h, label),
                     },
@@ -1982,17 +2003,36 @@ function LibraryShelf:buildList(entries, avail)
     local min_row    = min_thumb + 2 * math.floor(min_thumb * 0.08)
     local rows = math.floor((avail + line_h) / (base_row + line_h) + 0.5)
     rows = math.min(rows, math.floor((avail + line_h) / (min_row + line_h)))
-    -- At least three rows always: if the page is short, the covers shrink below
-    -- the usual minimum and the rows turn compact (see `compact`).
-    rows = math.max(3, rows)
+    -- At least three rows when it is Automatic: if the page is short, the covers shrink below
+    -- the usual minimum and the rows turn compact (see `compact`). Rows chosen in Settings >
+    -- Appearance > Layout can be as few as one.
+    local rows_chosen = KoboldPrefs.layoutNumber("home_list_rows", 1, 8)
+    if rows_chosen then rows = rows_chosen else rows = math.max(3, rows) end
     local row_target = math.floor((avail + line_h) / rows) - line_h
     local thumb_h  = math.floor(row_target / 1.16)
     local margin   = math.floor((row_target - thumb_h) / 2)
+    -- Rows chosen in Settings: as in the Library's list, a row is its cover plus a fixed 10 dp
+    -- above and below, so the covers grow until those rows fill the page exactly (never smaller
+    -- than the usual 8% margin would give). Only when the cover would take more than 45% of the
+    -- width (one or two rows) it stops growing: the rows stay stacked at the top, close together
+    -- as always (a margin of 8% of the cover), and what is left of the page stays empty below.
+    if rows_chosen then
+        thumb_h = math.max(row_target - 2 * U(10), thumb_h)
+        margin = math.floor((row_target - thumb_h) / 2)
+        local max_thumb = math.floor(self.body_w * 0.45 / 0.72)
+        if thumb_h > max_thumb then
+            thumb_h = max_thumb
+            margin = math.floor(thumb_h * 0.08)
+        end
+    end
     local book_w   = math.floor(thumb_h * 0.72)
-    local card_w   = thumb_h
+    -- As in the Library's list: the cover column is as wide as a cover, so the covers start at the
+    -- left edge of the first chip and the text follows them at the same distance (the rows keep
+    -- the height and number they had).
+    local card_w   = book_w
     local col_w    = math.max(book_w, card_w)
     local row_h    = thumb_h + 2 * margin
-    local text_gap = math.floor(thumb_h * 0.15)
+    local text_gap = U(16)
     local compact  = thumb_h < min_thumb   -- the title does not get a second line
     local text_w   = self.body_w - col_w - text_gap
     local arrow_w  = U(36)                       -- room for the arrow on folder rows
@@ -2002,8 +2042,16 @@ function LibraryShelf:buildList(entries, avail)
     -- Landscape: the books and the actions go in two columns (no divider between
     -- them), and the folders keep a whole row of their own, as in one column.
     -- A slot is one row of the page: one entry alone, or two of a kind side by side.
-    local two_cols = Screen:getWidth() > Screen:getHeight()
+    -- (Settings > Appearance > Layout can choose one or two columns, in any orientation; with
+    -- nothing chosen it is two in landscape. Two columns chosen on a screen too narrow for them
+    -- to keep their text readable come out as one.)
+    local cols_chosen = KoboldPrefs.layoutNumber("home_list_cols", 1, 2)
+    local two_cols
+    if cols_chosen then two_cols = (cols_chosen == 2) else two_cols = Screen:getWidth() > Screen:getHeight() end
     local col_gap  = U(24)
+    if cols_chosen == 2 and math.floor((self.body_w - col_gap) / 2) - col_w - text_gap < U(100) then
+        two_cols = false
+    end
     local cell_w   = two_cols and math.floor((self.body_w - col_gap) / 2) or self.body_w
     local slots = {}
     for _i, e in ipairs(entries) do
@@ -2064,7 +2112,7 @@ function LibraryShelf:buildList(entries, avail)
             -- the top of each one shows. The window is the cover's height plus the
             -- room under it, which this row gives up.
             -- (the stack takes 86% of the column: how big the covers are)
-            local stack_cell_w = math.floor(col_w * 0.86)
+            local stack_cell_w = col_w
             local front_w = frontWidth(stack_cell_w, 100000)
             local big_h = math.ceil(front_w * COVER_RATIO) + 1
             thumb = makeCard(e.data.files, stack_cell_w, big_h, nil, nil, cardIcon(e.data))
@@ -2088,7 +2136,7 @@ function LibraryShelf:buildList(entries, avail)
         elseif e.kind == "tile" then
             -- An action: its tile where the cover goes, the name and what it runs.
             local item = e.data
-            local side = math.floor(thumb_h * 0.8)
+            local side = math.min(math.floor(thumb_h * 0.8), col_w)
             local icon_size = math.floor(side * 0.5)
             local tile
             if item.add then
@@ -2253,6 +2301,9 @@ function LibraryShelf:rebuild()
     -- the small cover of the last book may overlap the last row.
     local avail    = self.height - chips_h - header_h
     self.grid_y    = chips_h + header_h
+    -- The side bar starts under the chips and has the room it has when there is no Back row (the
+    -- row sits beside it, its line ending before it).
+    self.bar_y     = chips_h
 
     local entries = toEntries(kind, items)
     local empty = (#entries == 0)
@@ -2317,15 +2368,26 @@ function LibraryShelf:rebuild()
         VerticalSpan:new{ width = self.chip_pad },
     }
     if header then
-        children[#children + 1] = header
-        children[#children + 1] = VerticalSpan:new{ width = self.chip_pad }
+        -- the Back row and the books in one column, the side bar beside it from the chips down
+        children[#children + 1] = HorizontalGroup:new{
+            align = "top",
+            VerticalGroup:new{
+                align = "left",
+                header,
+                VerticalSpan:new{ width = self.chip_pad },
+                body,
+            },
+            HorizontalSpan:new{ width = self.bar_gap + self.bar_shift },
+            self:buildBar(avail + header_h),
+        }
+    else
+        children[#children + 1] = HorizontalGroup:new{
+            align = "top",
+            body,
+            HorizontalSpan:new{ width = self.bar_gap + self.bar_shift },
+            self:buildBar(avail),
+        }
     end
-    children[#children + 1] = HorizontalGroup:new{
-        align = "top",
-        body,
-        HorizontalSpan:new{ width = self.bar_gap + self.bar_shift },
-        self:buildBar(avail),
-    }
     self.child = VerticalGroup:new(children)
 
     KoboldPerf.log("shelf rebuild", t_all, "tab=%s", tostring(self.tab))
@@ -2736,7 +2798,7 @@ function LibraryShelf:registerTaps()
     -- The whole Back row answers (arrow, word and name), not just its left end.
     if self.back_w then
         local by = self.dimen.y + self.chip_pad + self.chip_h + self.chip_pad
-        KoboldTaps.add(home, "shelf_back", self.dimen.x, by, self.width, self.chip_h,
+        KoboldTaps.add(home, "shelf_back", self.dimen.x, by, self.body_w, self.chip_h,
             function() self:goBack() end)
     else
         park(home, "shelf_back")

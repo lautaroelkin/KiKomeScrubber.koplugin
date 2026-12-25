@@ -24,7 +24,8 @@
 --                                the page: returns the widget and its refs (rects of the parts)
 --                                opts = { make_strip = function(width) -> Strip or nil,
 --                                         make_hint = function(width) -> widget (when no actions),
---                                         hide_text = "Hide" }
+--                                         hide_text = "Hide",
+--                                         air = extra room between the rows (default 0) }
 --   Controls.hit(refs, pos)      what is under a point: { kind = "tile", tile } (a switch),
 --                                { kind = "library" }, { kind = "settings" }, { kind = "slider",
 --                                slider }, { kind = "light", slider }, { kind = "step", slider,
@@ -352,13 +353,13 @@ function Slider:init()
     self.h = U(40)
     self.track_h = U(26)
     self.gap = U(10)
-    self.slot = U(36)     -- the round switch (or the room of the icon)
+    self.slot = U(38)     -- the round switch (or the room of the icon), as big as the action buttons
     self.isz = U(20)      -- the icon in it
     self.step_sz = U(20)  -- the - and +
     self.icon = ActionIcon.widget("kobold:" .. self.spec.icon, self.isz, self.spec.fallback)
     self.minus_icon = ActionIcon.widget("kobold:minus", self.step_sz, "square-minus")
     self.plus_icon = ActionIcon.widget("kobold:plus", self.step_sz, "square-plus")
-    local probe = TextWidget:new{ text = "100%", face = KoboldWidgets.face(14) }
+    local probe = TextWidget:new{ text = "100%", face = KoboldWidgets.face(16) }
     self.pct_w = probe:getSize().w
     probe:free()
     self.dimen = Geom:new{ x = 0, y = 0, w = self.width, h = self.h }
@@ -383,7 +384,7 @@ function Slider:readValue()
     if self.label and self.label.free then self.label:free() end
     self.label = TextWidget:new{
         text = math.floor(self.frac * 100 + 0.5) .. "%",
-        face = KoboldWidgets.face(14), fgcolor = KoboldWidgets.subtitleColor(),
+        face = KoboldWidgets.face(16), fgcolor = BLACK,
     }
 end
 
@@ -508,8 +509,7 @@ end
 -- The Hide / Show button: a text in italics with an icon after it and no pill (the same look
 -- as the one on the book card).
 local function hideButton(text)
-    local ok, italic = pcall(function() return require("ui/font"):getFace("NotoSans-Italic.ttf", 15) end)
-    local label = TextWidget:new{ text = text, face = (ok and italic) or KoboldWidgets.face(14), fgcolor = BLACK }
+    local label = TextWidget:new{ text = text, face = KoboldWidgets.face(14), fgcolor = BLACK }
     return FrameContainer:new{
         bordersize = 0, padding = 0, margin = 0,
         HorizontalGroup:new{
@@ -527,21 +527,22 @@ end
 -- opts.hide_text: "Hide" or "Show"
 function Controls.build(touch_menu, ui, inner, opts)
     opts = opts or {}
+    local air = opts.air or 0
     local refs = { sliders = {}, ui = ui }
     local group = VerticalGroup:new{ align = "left" }
 
     group[#group + 1] = VerticalSpan:new{ width = U(2) }
     refs.tiles = TileRow:new{ tiles = tileDefs(ui), width = inner }
     group[#group + 1] = refs.tiles
-    group[#group + 1] = VerticalSpan:new{ width = U(12) }
+    group[#group + 1] = VerticalSpan:new{ width = U(14) + air }
 
     for _i, spec in ipairs(sliderSpecs()) do
         local slider = Slider:new{ spec = spec, width = inner }
         refs.sliders[#refs.sliders + 1] = slider
         group[#group + 1] = slider
-        group[#group + 1] = VerticalSpan:new{ width = U(4) }
+        group[#group + 1] = VerticalSpan:new{ width = U(4) + air }
     end
-    if #refs.sliders > 0 then group[#group + 1] = VerticalSpan:new{ width = U(8) } end
+    if #refs.sliders > 0 then group[#group + 1] = VerticalSpan:new{ width = U(8) + math.floor(air / 2) } end
 
     -- The last row: the custom actions and, flush with the right edge, Hide / Show. The actions
     -- give up the room it takes (they scroll when they do not fit).

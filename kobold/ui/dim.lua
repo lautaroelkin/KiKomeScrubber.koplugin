@@ -1,5 +1,5 @@
 -- kobold/ui/dim.lua — Kobold
--- The darkened screen behind a sheet or a page (the layer the X-Ray cards use),
+-- The dithered screen behind a sheet or a page (a checkerboard of black pixels),
 -- as a window of its own that sits right under the widget it darkens:
 --
 --   local Dim = require("kobold.ui.dim")
@@ -14,9 +14,8 @@
 -- When everything is painted again (the keyboard going away, say) the stack
 -- is painted in order: screen, layer, sheet.
 --
--- Dim.show(alpha) takes how dark it gets (0 = not at all, 1 = black); the
--- default is Dim.ALPHA. If the AlphaContainer is missing the layer does
--- nothing, so the sheet still works, just without the darkening.
+-- Dim.show() puts that layer up. A widget that paints its own background can
+-- call Dim.paint(bb, x, y, w, h) instead.
 
 local Blitbuffer = require("ffi/blitbuffer")
 local Device     = require("device")
@@ -29,23 +28,44 @@ local Screen = Device.screen
 
 local Dim = {}
 
-Dim.ALPHA = 0.4
+Dim.CELL = 2.5   -- size of each square before scaling: bigger = more visible
 
-local Layer = Widget:extend{ name = "kobold_dim_layer", alpha = nil }
+local tile -- the checkerboard, built once and reused
+
+-- Only the first two rows of squares are set pixel by pixel; the rest is
+-- copied by doubling, which is fast.
+local function buildTile(w, h, cell)
+    local bb = Blitbuffer.new(w, h, Blitbuffer.TYPE_BB8A)
+    local on, off = Blitbuffer.Color8A(0, 0xFF), Blitbuffer.Color8A(0, 0)
+    local seed_h = math.min(cell * 2, h)
+    for py = 0, seed_h - 1 do
+        local row = math.floor(py / cell)
+        for px = 0, w - 1 do
+            bb:setPixel(px, py, (math.floor(px / cell) + row) % 2 == 0 and on or off)
+        end
+    end
+    local done = seed_h
+    while done < h do
+        local n = math.min(done, h - done)
+        bb:blitFrom(bb, 0, done, 0, 0, w, n)
+        done = done + n
+    end
+    return bb
+end
+
+function Dim.paint(bb, x, y, w, h)
+    local cell = math.max(2, math.floor(Screen:scaleBySize(Dim.CELL) + 0.5))
+    if not tile or tile.cell ~= cell or tile.w ~= w or tile.h ~= h then
+        if tile then tile.bb:free() end
+        tile = { bb = buildTile(w, h, cell), w = w, h = h, cell = cell }
+    end
+    bb:alphablitFrom(tile.bb, x, y, 0, 0, w, h)
+end
+
+local Layer = Widget:extend{ name = "kobold_dim_layer" }
 
 function Layer:init()
-    local W, H = Screen:getWidth(), Screen:getHeight()
-    self.dimen = Geom:new{ x = 0, y = 0, w = W, h = H }
-    local ok, AlphaContainer = pcall(require, "ui/widget/container/alphacontainer")
-    if ok and AlphaContainer then
-        local black = {
-            getSize = function() return Geom:new{ w = W, h = H } end,
-            paintTo = function(_this, bb, x, y)
-                bb:paintRoundedRect(x, y, W, H, Blitbuffer.COLOR_BLACK, 0)
-            end,
-        }
-        self.alpha_box = AlphaContainer:new{ alpha = self.alpha or Dim.ALPHA, black }
-    end
+    self.dimen = Geom:new{ x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() }
 end
 
 function Layer:getSize()
@@ -54,24 +74,17 @@ end
 
 function Layer:paintTo(bb, x, y)
     self.dimen.x, self.dimen.y = x, y
-    if self.alpha_box then pcall(self.alpha_box.paintTo, self.alpha_box, bb, x, y) end
-end
-
-function Layer:onCloseWidget()
-    if self.alpha_box then
-        pcall(self.alpha_box.onCloseWidget, self.alpha_box)
-        self.alpha_box = nil
-    end
+    Dim.paint(bb, x, y, self.dimen.w, self.dimen.h)
 end
 
 -- Shows the layer (the whole screen is refreshed once: it gets darker).
 -- Returns it, to give to Dim.close.
-function Dim.show(alpha)
-    local layer = Layer:new{ alpha = alpha }
+function Dim.show()
+    local layer = Layer:new{}
     UIManager:show(layer, "ui", layer.dimen)
     -- Once more when the panel is free, in case this first update is lost (on
-    -- e-ink the tap's own update often is still running): the darkening is the
-    -- whole screen, so a lost update would leave part of it bright.
+    -- e-ink the tap's own update often is still running): the pattern covers
+    -- the whole screen, so a lost update would leave part of it without it.
     Refresh.settle(layer, function() return layer.dimen end)
     return layer
 end

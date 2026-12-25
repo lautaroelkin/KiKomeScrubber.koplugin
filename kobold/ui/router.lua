@@ -22,6 +22,8 @@ function KoboldRouter.show(tab, current, restore, refresh)
     if current and current.kobold_tab == tab then return end
 
     if current then UIManager:close(current) end
+    -- a book selected on one screen is not left selected on the other
+    pcall(function() require("kobold.ui.widgets").setSelectedFile(nil) end)
     local ScreenClass = require(module)
     local screen = ScreenClass:new{ restore = restore }
     UIManager:show(screen, refresh or "flashui")

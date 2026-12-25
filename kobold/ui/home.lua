@@ -61,7 +61,9 @@ local ClipRow = Widget:extend{
     rounded = nil, radius = 0, outline = 1,
 }
 
-local function roundRect(bb, x, y, w, h, r, outline)
+local function roundRect(bb, x, y, w, h, r, outline, file)
+    -- a selected book (Tap to select, tap again to open): thick black corners
+    outline = KoboldWidgets.lineFor(file, outline)
     local pad = Screen:scaleBySize(3)
     bb:paintRect(x + w, y, pad, h + pad, Blitbuffer.COLOR_WHITE)
     bb:paintRect(x, y + h, w, pad, Blitbuffer.COLOR_WHITE)
@@ -78,7 +80,7 @@ function ClipRow:paintTo(bb, x, y)
     off:fill(Blitbuffer.COLOR_WHITE)
     self.child:paintTo(off, 0, 0)
     for _i, rc in ipairs(self.rounded or {}) do
-        roundRect(off, rc.x, rc.y, rc.w, rc.h, self.radius, self.outline)
+        roundRect(off, rc.x, rc.y, rc.w, rc.h, self.radius, self.outline, rc.file)
     end
     bb:blitFrom(off, x, y, self.offset, 0, self.width, self.height)
     off:free()
@@ -212,6 +214,10 @@ function KoboldHome:paintTo(bb, x, y)
     end
     -- A font was changed in Settings > Appearance > Fonts.
     if self.font_sig ~= nil and KoboldFonts.signature() ~= self.font_sig then
+        self:build()
+    end
+    -- Rows or columns were changed in Settings > Appearance > Layout.
+    if self.layout_sig ~= nil and KoboldPrefs.layoutSignature() ~= self.layout_sig then
         self:build()
     end
     -- Settings > Home > Top of Home: ordered toggles (first enabled is the default).
@@ -367,6 +373,7 @@ function KoboldHome:build()
     self.chips_sig = Chips.signature()
     self.actions_sig = CustomActions.signature()
     self.font_sig = KoboldFonts.signature()
+    self.layout_sig = KoboldPrefs.layoutSignature()
 
     -- The top: the row of recent books, or (Settings > Home > Top of Home) one
     -- card with the book being read, or the clock. With no book read yet, the row stays.
@@ -478,7 +485,9 @@ function KoboldHome:build()
                 openDetails("annotations")
             elseif pos:intersectWith(h.edit) then
                 openDetails("edit")
-            elseif pos:intersectWith(h.read) or pos:intersectWith(h.cover) then
+            elseif pos:intersectWith(h.read) then
+                KoboldReader.open(self, self.card_file)   -- the button says it: no need to select first
+            elseif pos:intersectWith(h.cover) then
                 KoboldReader.tapOpen(self, self.card_file)
             else
                 openDetails()
@@ -761,6 +770,7 @@ function KoboldHome:buildReadingSection(reading, L)
         sh = math.min(sh or L.cov_h, L.cov_h)
         rounded[#rounded + 1] = {
             x = L.margin + (i - 1) * (L.cov_w + L.top_gap), y = L.cov_h - sh, w = sw, h = sh,
+            file = item and item.file,
         }
         -- The badge in the cover's corner: the percentage read, or "Read".
         local badge

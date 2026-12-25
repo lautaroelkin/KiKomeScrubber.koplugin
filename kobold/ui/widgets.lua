@@ -84,6 +84,62 @@ function KoboldWidgets.outlineWidth(opts)
     return Screen:scaleBySize(1)
 end
 
+-- ── Selected cover ─────────────────────────────────────────────────────────
+-- With Settings > General > "Tap to select, tap again to open", a first tap
+-- selects a book and its cover gets a thick black outline (thicker than the
+-- grey one, and shown even when the Cover outline setting is off, or the
+-- selection would not be seen). Only one book is selected at a time. The state
+-- is read when a cover is painted, so changing it only takes a repaint.
+local selected_file = nil
+
+function KoboldWidgets.selectedFile() return selected_file end
+
+function KoboldWidgets.setSelectedFile(file) selected_file = file end
+
+function KoboldWidgets.isSelected(file)
+    return file ~= nil and selected_file == file and KoboldPrefs.get("select_to_open") == true
+end
+
+-- Thickness of the black outline of a selected cover.
+function KoboldWidgets.selectLine()
+    return Screen:scaleBySize(3)
+end
+
+-- Outline thickness to use for `file`: the selected one when it is selected,
+-- otherwise `normal` (what outlineWidth gave).
+function KoboldWidgets.lineFor(file, normal)
+    if KoboldWidgets.isSelected(file) then
+        return math.max(normal or 0, KoboldWidgets.selectLine())
+    end
+    return normal or 0
+end
+
+-- Wraps a cover: after it is painted, a selected book gets a black frame
+-- painted over its edge (inside, so the cover keeps its size and nothing
+-- moves). The corners are left square here; Rounded cuts them afterwards with
+-- the same thickness (see rounded.lua).
+local SelectFrame = Widget:extend{ child = nil, file = nil }
+
+function SelectFrame:getSize() return self.child:getSize() end
+
+function SelectFrame:paintTo(bb, x, y)
+    local sz = self.child:getSize()
+    self.dimen = Geom:new{ x = x, y = y, w = sz.w, h = sz.h }
+    self.child:paintTo(bb, x, y)
+    if not KoboldWidgets.isSelected(self.file) then return end
+    local t = math.min(KoboldWidgets.selectLine(), math.floor(sz.w / 4), math.floor(sz.h / 4))
+    if t < 1 then return end
+    local black = Blitbuffer.COLOR_BLACK
+    bb:paintRect(x, y, sz.w, t, black)
+    bb:paintRect(x, y + sz.h - t, sz.w, t, black)
+    bb:paintRect(x, y + t, t, sz.h - 2 * t, black)
+    bb:paintRect(x + sz.w - t, y + t, t, sz.h - 2 * t, black)
+end
+
+function SelectFrame:free()
+    if self.child and self.child.free then self.child:free() end
+end
+
 -- Size makeCover really gives a cover asked for in w x h: the image is fitted
 -- inside the outline, so the whole thing can be a pixel or two smaller than
 -- coverSize says. Anything laid over a cover (badges, buttons) must use this.
@@ -137,6 +193,15 @@ function KoboldWidgets.makeCover(file, w, h, opts)
     if not file then
         return KoboldWidgets.fixed(w, h, HorizontalSpan:new{ width = w })
     end
+    local child = KoboldWidgets.makeCoverPlain(file, w, h, opts)
+    -- opts.no_select: a cover that never shows the selection (the book menu's header,
+    -- Book Details, the opening splash...).
+    if opts and opts.no_select then return child end
+    return SelectFrame:new{ file = file, child = child }
+end
+
+-- The cover itself, with no selection frame (see makeCover).
+function KoboldWidgets.makeCoverPlain(file, w, h, opts)
     -- Every cover gets the thin outline unless a caller turns it off.
     local line = KoboldWidgets.outlineWidth(opts)
     local bb = KoboldCovers.get(file, w, h)
@@ -924,7 +989,9 @@ local STATUS_GAP  = 18
 -- larger than the others. In percentage mode its slot is wider by the number
 -- written to its right (the icon itself keeps its size). The fifth value is
 -- the battery icon alone.
-local function statusIconWidths()
+-- `no_search`: a screen that has its own search button (Settings) leaves the book-search
+-- icon out of the bar; the others keep it.
+local function statusIconWidths(no_search)
     local size = Screen:scaleBySize(STATUS_ICON)
     local style = KoboldPrefs.get("battery")
     -- Kobold's own battery fills more of its square than KOReader's old one, so
@@ -932,13 +999,15 @@ local function statusIconWidths()
     local own = KoboldWidgets.koboldIcons()
     local battery_icon = math.floor(size * (own and 1.15 or 1.3))
     local battery = battery_icon + (style == "percent" and KoboldBattery.labelWidth() or 0)
-    return { size, size, battery, size }, size, Screen:scaleBySize(STATUS_GAP), style, battery_icon
+    local widths = { size, size, battery }
+    if not no_search then widths[#widths + 1] = size end
+    return widths, size, Screen:scaleBySize(STATUS_GAP), style, battery_icon
 end
 
 -- Width the clock may take: the bar up to the icons, with one gap left before
 -- them. The text is cut there (with "...") and never reaches the icons.
-local function clockMaxWidth(content_w)
-    local widths, _size, gap = statusIconWidths()
+local function clockMaxWidth(content_w, no_search)
+    local widths, _size, gap = statusIconWidths(no_search)
     local total = (#widths - 1) * gap
     for _i, w in ipairs(widths) do total = total + w end
     return math.max(0, content_w - total - gap)
@@ -1079,8 +1148,8 @@ end
 -- Shared top status bar: the clock on the left (time, or time and date, as
 -- chosen in Settings), optional centered page dots, then contrast, Wi-Fi,
 -- battery and search icons on the right.
-function KoboldWidgets.statusBar(content_w, dots_cfg)
-    local widths, size, gap, style, battery_icon = statusIconWidths()
+function KoboldWidgets.statusBar(content_w, dots_cfg, no_search)
+    local widths, size, gap, style, battery_icon = statusIconWidths(no_search)
     local icons = HorizontalGroup:new{
         align = "center",
         KoboldWidgets.customIcon("brightness", size, "appbar.contrast"),
@@ -1088,9 +1157,11 @@ function KoboldWidgets.statusBar(content_w, dots_cfg)
         KoboldWidgets.customIcon(KoboldWidgets.wifiIconName(), size, "wifi.open.100"),
         HorizontalSpan:new{ width = gap },
         KoboldBattery:new{ size = battery_icon, slot_h = size, style = style },
-        HorizontalSpan:new{ width = gap },
-        KoboldWidgets.customIcon("search", size, KoboldWidgets.hasIcon("lookup.search") and "lookup.search" or "appbar.search"),
     }
+    if not no_search then
+        icons[#icons + 1] = HorizontalSpan:new{ width = gap }
+        icons[#icons + 1] = KoboldWidgets.customIcon("search", size, KoboldWidgets.hasIcon("lookup.search") and "lookup.search" or "appbar.search")
+    end
     local icons_w = icons:getSize().w
     if dots_cfg and (dots_cfg.count or 0) > 1 then
         local dots = StatusDots:new{ count = dots_cfg.count, current = dots_cfg.current or 1 }
@@ -1112,7 +1183,7 @@ function KoboldWidgets.statusBar(content_w, dots_cfg)
             icons,
         }, { x = dots_x, w = dots_w, count = dots_cfg.count }
     end
-    local clock = clockWidget(clockMaxWidth(content_w))
+    local clock = clockWidget(clockMaxWidth(content_w, no_search))
     local spacer = content_w - clock:getSize().w - icons_w
     return HorizontalGroup:new{
         align = "center",
@@ -1124,8 +1195,8 @@ end
 
 -- Left edge and width of status bar icon `index` (1 = contrast ... 4 =
 -- search), from the same sizes statusBar() uses. Icons sit at the right edge.
-local function statusIconX(margin, content_w, index)
-    local widths, _size, gap = statusIconWidths()
+local function statusIconX(margin, content_w, index, no_search)
+    local widths, _size, gap = statusIconWidths(no_search)
     local total = (#widths - 1) * gap
     for _i, w in ipairs(widths) do total = total + w end
     local x = margin + content_w - total
@@ -1148,7 +1219,7 @@ end
 -- long-press zone (debug screenshot): the left third of the bar, or all of the
 -- clock when its text is wider than that, and never over the icons or center dots.
 local function registerClockZones(screen, margin, top, content_w, status_h, dots_info)
-    local clock_max = clockMaxWidth(content_w)
+    local clock_max = clockMaxWidth(content_w, screen.status_no_search)
     if dots_info then
         clock_max = math.min(clock_max, math.max(0, dots_info.x - Screen:scaleBySize(8)))
     end
@@ -1172,7 +1243,7 @@ end
 local function registerTopDotsZones(screen, margin, top, content_w, status_h, dots_info)
     local sw, sh = Screen:getWidth(), Screen:getHeight()
     local active = dots_info and screen._kobold_top_dots and (screen._kobold_top_dots.count or 0) > 1
-    local icon1_x = statusIconX(margin, content_w, 1)
+    local icon1_x = statusIconX(margin, content_w, 1, screen.status_no_search)
     local tap_x, tap_w = 0, 0
     local swipe_x, swipe_w = 0, 0
     if active then
@@ -1238,7 +1309,8 @@ end
 -- `top` (optional) is the y of the bar's top edge; it defaults to `margin`.
 function KoboldWidgets.statusBarFrame(screen, margin, content_w, status_h, top)
     top = top or margin
-    local bar_widget, dots_info = KoboldWidgets.statusBar(content_w, screen._kobold_top_dots)
+    local no_search = screen.status_no_search
+    local bar_widget, dots_info = KoboldWidgets.statusBar(content_w, screen._kobold_top_dots, no_search)
     local frame = CenterContainer:new{
         dimen = Geom:new{ w = content_w, h = status_h },
         bar_widget,
@@ -1254,10 +1326,11 @@ function KoboldWidgets.statusBarFrame(screen, margin, content_w, status_h, top)
         function() require("kobold.ui.brightness").show() end,
         function() require("kobold.ui.wifi").show() end,
         function() require("kobold.ui.battery_popup").show() end,
-        KoboldWidgets.showFileSearch,
     }
+    -- A screen with its own search button (Settings) has no book-search icon here.
+    if not no_search then actions[#actions + 1] = KoboldWidgets.showFileSearch end
     for i, action in ipairs(actions) do
-        local x, icon_w, icon_gap = statusIconX(margin, content_w, i)
+        local x, icon_w, icon_gap = statusIconX(margin, content_w, i, no_search)
         -- Where the popups' arrows point.
         require("kobold.ui.popup").setAnchor(({ "brightness", "wifi", "battery", "search" })[i],
             math.floor(x + icon_w / 2))
@@ -1283,7 +1356,7 @@ end
 function KoboldWidgets.refreshStatusBar(screen)
     local s = screen._kobold_status
     if not s then return end
-    local bar_widget, dots_info = KoboldWidgets.statusBar(s.dimen.w, screen._kobold_top_dots)
+    local bar_widget, dots_info = KoboldWidgets.statusBar(s.dimen.w, screen._kobold_top_dots, screen.status_no_search)
     s.frame[1] = bar_widget
     -- The clock may have changed width (layout, date): its tap zone follows.
     registerClockZones(screen, s.dimen.x, s.dimen.y, s.dimen.w, s.dimen.h, dots_info)
@@ -1331,7 +1404,7 @@ function KoboldWidgets.debugScreenshot()
     end)
     if not ok then
         logger.warn("Kobold: screenshot failed:", tostring(err))
-        require("kobold.ui.toast").error("Screenshot failed: " .. tostring(err))
+        require("kobold.ui.toast").error(require("kobold.i18n")("Screenshot failed: ") .. tostring(err))
     end
     UIManager:scheduleIn(2, function() UIManager:setDirty("all", "full") end)
 end

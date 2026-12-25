@@ -16,8 +16,8 @@
 --   * the More buttons and the selection menus: only the rows, no header.
 --
 -- Each row is an svg icon and a text, exactly the entries (and icons) the
--- callers always passed. The screen behind is darkened like the X-Ray cards do
--- (an AlphaContainer with a black layer). Tapping outside the sheet, on its
+-- callers always passed. The screen behind gets the dithering of kobold/ui/dim.
+-- Tapping outside the sheet, on its
 -- handle, swiping it down or the Back key closes it.
 --
 -- opts = { file, screen, on_change, koreader, on_remove, on_select,
@@ -48,6 +48,7 @@ local KoboldWidgets   = require("kobold.ui.widgets")
 local Refresh         = require("kobold.ui.refresh")
 local Rounded         = require("kobold.ui.rounded")
 local FolderCard      = require("kobold.ui.folder_card")
+local Dim             = require("kobold.ui.dim")
 
 local Screen = Device.screen
 local BLACK, WHITE = Blitbuffer.COLOR_BLACK, Blitbuffer.COLOR_WHITE
@@ -55,9 +56,9 @@ local C_HANDLE    = Blitbuffer.Color8(0x88)   -- the pill on top of the sheet
 local C_RULE      = Blitbuffer.Color8(0xBB)   -- thin rule under the header
 local C_SECONDARY = Blitbuffer.Color8(0x55)   -- subtitle of the header
 local C_TILE      = Blitbuffer.Color8(0xDD)   -- folder / collection tile
-
--- How dark the screen behind the sheet gets (0 = not at all, 1 = black).
-local DIM_ALPHA = 0.4
+local C_PRESS     = Blitbuffer.Color8(0xE0)   -- a row while it is pressed
+-- How long a pressed row stays grey before what it does happens.
+local PRESS_S = 0.15
 
 local function U(n) return Screen:scaleBySize(n) end
 
@@ -192,7 +193,7 @@ function KoboldBookMenu:headerThumb(header, w, h)
     end
     local icon_size = math.floor(math.min(w, h) * 0.45)
     if header.kind == "book" then
-        return Rounded.cover(header.file, w, h)
+        return Rounded.cover(header.file, w, h, { no_select = true })
     elseif header.kind == "folder" then
         -- the card of the Library's list: the folder icon in its header and the
         -- first book's cover (grey when there is none)
@@ -326,18 +327,6 @@ function KoboldBookMenu:init()
     local W, H = Screen:getWidth(), Screen:getHeight()
     self.dimen = Geom:new{ x = 0, y = 0, w = W, h = H }
 
-    -- The darkened screen behind the sheet (the same layer the X-Ray cards use).
-    local ok, AlphaContainer = pcall(require, "ui/widget/container/alphacontainer")
-    if ok and AlphaContainer then
-        local dim_child = {
-            getSize = function() return Geom:new{ w = W, h = H } end,
-            paintTo = function(_this, bb, x, y)
-                bb:paintRoundedRect(x, y, W, H, BLACK, 0)
-            end,
-        }
-        self.dim_bg = AlphaContainer:new{ alpha = DIM_ALPHA, dim_child }
-    end
-
     self:build()
     if Device:hasKeys() then
         self.key_events = { Close = { { Device.input.group.Back } } }
@@ -351,7 +340,7 @@ function KoboldBookMenu:init()
 end
 
 function KoboldBookMenu:paintTo(bb, x, y)
-    if self.dim_bg then pcall(self.dim_bg.paintTo, self.dim_bg, bb, x, y) end
+    Dim.paint(bb, x, y, self.dimen.w, self.dimen.h)
     local W = self.dimen.w
     local top = y + self.top
     fillRounded(bb, x, top, W, self.sheet_h, WHITE, self.radius, 0)
@@ -361,6 +350,12 @@ function KoboldBookMenu:paintTo(bb, x, y)
         self.handle_w, self.handle_h, C_HANDLE, math.floor(self.handle_h / 2))
 
     local hd = self.hd
+    -- the row (or the header) being pressed: a soft grey band behind it
+    local pressed = self.pressing
+    if pressed then
+        local m = U(8)
+        bb:paintRoundedRect(x + pressed.x + m, y + pressed.y + U(2), pressed.w - 2 * m, pressed.h - U(4), C_PRESS, U(12))
+    end
     if hd then
         local hy = top + hd.y
         hd.thumb:paintTo(bb, x + self.side, hy)
@@ -392,22 +387,38 @@ function KoboldBookMenu:onTapMenu(_, ges)
     local pos = ges.pos
     -- Outside the sheet or on its handle: just close.
     if pos.y < self.top + U(22) then return self:onClose() end
+    if self.pressing then return true end   -- a row is already pressed: wait for it
     if self.header_rect and self.hd and self.hd.action and inside(self.header_rect, pos) then
         local action = self.hd.action
-        self:onClose()
-        UIManager:nextTick(function() self:run(action) end)
+        self:pressThen(self.header_rect, function()
+            self:onClose()
+            UIManager:nextTick(function() self:run(action) end)
+        end)
         return true
     end
     for i, rect in ipairs(self.row_rects) do
         if inside(rect, pos) then
             local action = self.list[i].action
-            self:onClose()
-            UIManager:nextTick(function() self:run(action) end)
+            self:pressThen(rect, function()
+                self:onClose()
+                UIManager:nextTick(function() self:run(action) end)
+            end)
             return true
         end
     end
     -- On the sheet but on nothing: stay open.
     return true
+end
+
+-- The row paints grey for a moment (the panel gets it first), and then `fn` runs.
+function KoboldBookMenu:pressThen(rect, fn)
+    self.pressing = rect
+    UIManager:setDirty(self, "ui", rect)
+    UIManager:forceRePaint()
+    UIManager:scheduleIn(PRESS_S, function()
+        if self.dismissed then return end   -- closed (Back, swipe) while the row was grey
+        fn()
+    end)
 end
 
 function KoboldBookMenu:onSwipeMenu(_, ges)
@@ -455,9 +466,10 @@ function KoboldBookMenu:onShow()
 end
 
 function KoboldBookMenu:onCloseWidget()
-    if self.dim_bg then pcall(self.dim_bg.onCloseWidget, self.dim_bg) end
+    self.dismissed = true
+    self.pressing = nil
     self:release()
-    -- Everything below is drawn again, without the dark layer.
+    -- Everything below is drawn again, without the dithering.
     UIManager:setDirty(nil, "ui", self.dimen)
 end
 

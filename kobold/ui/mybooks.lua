@@ -1,7 +1,7 @@
 -- kobold/ui/mybooks.lua — Kobold
 -- My Books screen, laid out like the e-reader's own library: the shared status bar, the
 -- Books / Authors / Series / Collections / Genres / Files tabs (which of them
--- are on, and in what order, is set in Settings > Library options > Tabs; see
+-- are on, and in what order, is set in Settings > Library > Tabs; see
 -- data/tabs.lua) over a light rule, a row of
 -- pills, then a page of rows (a thin separator under each folder row). Swipe the list
 -- up or down, or use the side bar, to move through the list. Bottom nav is shared with the other
@@ -97,7 +97,7 @@ local OLD_SORTS = {
     title_desc  = { alpha = "za" },
 }
 
--- Tabs shown: the ones that are on in Settings > Library options > Tabs, in the
+-- Tabs shown: the ones that are on in Settings > Library > Tabs, in the
 -- order set there. { id, text }
 local function visibleTabs()
     local out = {}
@@ -176,10 +176,9 @@ end
 
 -- Rows per page chosen in Settings > Library, or nil for Automatic.
 local function rowsPref(key, lo, hi)
-    local ok, v = pcall(KoboldPrefs.get, key)
-    v = ok and tonumber(v) or nil
-    if not v then return nil end
-    return math.max(lo, math.min(hi, math.floor(v)))
+    local ok, v = pcall(KoboldPrefs.layoutNumber, key, lo, hi)
+    if not ok then return nil end
+    return v
 end
 
 -- Book rows per page (View: list). Automatic works like Home's shelf (see
@@ -222,8 +221,14 @@ function KoboldMyBooks:maxListRows(L)
 end
 
 -- Rows per page of the grid (View: grid), or nil for Automatic.
+-- (Settings > Appearance > Layout)
 function KoboldMyBooks:gridRowsPref()
-    return rowsPref("library_grid_rows", 4, 6)
+    return rowsPref("library_grid_rows", 2, 8)
+end
+
+-- Covers across in the grid, or nil for Automatic (worked out from the width).
+function KoboldMyBooks:gridColsPref()
+    return rowsPref("library_grid_cols", 2, 8)
 end
 
 -- Everything in the layout that depends on the rows per page (and so on the
@@ -274,6 +279,9 @@ function KoboldMyBooks:layoutRows()
         KoboldMetrics.portraitCoverW(L.W - L.content_w, L.grid_gap_x))
     -- (the columns come from the whole width, so the same covers fit across as
     -- before the bar; they are a little narrower)
+    -- A number of covers across chosen in Settings: it replaces the one worked out.
+    local fixed_cols = self:gridColsPref()
+    if fixed_cols then L.grid_cols = fixed_cols end
     L.grid_cell_w = math.floor((L.grid_w - (L.grid_cols - 1) * L.grid_gap_x) / L.grid_cols)
     -- Cover height, cell height, rows and cells per page for a cell with
     -- `text_h` of text under its cover (0: just the cover).
@@ -341,7 +349,7 @@ function KoboldMyBooks:layoutRows()
     -- passes at most: each pass can only add columns).
     local base_gap_x = L.grid_gap_x
     local max_cols = L.grid_cols * 2
-    for _pass = 1, 3 do
+    for _pass = 1, (fixed_cols and 0 or 3) do
         local cw = math.floor(L.grid_books.cover_h / COVER_RATIO)
         if cw >= L.grid_cell_w * 0.92 then break end
         local cols = math.min(max_cols, (KoboldMetrics.fitRow(L.grid_w, base_gap_x, cw, L.grid_cols)))
@@ -971,7 +979,8 @@ function KoboldMyBooks:buildTabs()
     }
 end
 
--- One rounded gray pill, exactly pills_h tall. `icon` is a widget placed
+-- One button of the row, exactly pills_h tall: only its icon and text, with no
+-- background (`dark` gives it one). `icon` is a widget placed
 -- after the label, or before it when `icon_first` is set. `max_text_w`
 -- shortens long labels. `dark` makes it a black pill with white bold text (an
 -- active filter).
@@ -995,10 +1004,10 @@ function KoboldMyBooks:buildPill(label, icon, icon_first, max_text_w, dark)
     local pill = FrameContainer:new{
         bordersize = 0,
         radius = math.floor(L.pills_h / 2),
-        background = dark and Blitbuffer.COLOR_BLACK or pillColor(),
+        background = dark and Blitbuffer.COLOR_BLACK or nil,
         padding = 0,
-        padding_left = L.pill_pad,
-        padding_right = L.pill_pad,
+        padding_left = dark and L.pill_pad or 0,
+        padding_right = dark and L.pill_pad or 0,
         padding_top = pad_top,
         padding_bottom = L.pills_h - content_h - pad_top,
         content,
@@ -2388,7 +2397,7 @@ function KoboldMyBooks:showTab(id)
     self:refresh()
 end
 
--- The open tab was turned off in Settings > Library options > Tabs: the first
+-- The open tab was turned off in Settings > Library > Tabs: the first
 -- tab that is on opens instead.
 function KoboldMyBooks:keepTabOn()
     if KoboldTabs.isEnabled(self.tab) then return end

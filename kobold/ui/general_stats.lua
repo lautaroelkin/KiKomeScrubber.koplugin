@@ -623,7 +623,7 @@ end
 -- The name of a day of the week (1 is Monday ... 7 is Sunday), as the clock of KOReader writes it.
 -- (2001-01-01 was a Monday.)
 local function weekdayName(i, long)
-    return os.date(long and "%A" or "%a", os.time{ year = 2001, month = 1, day = i, hour = 12 })
+    return KoboldClock.expand(long and "%A" or "%a", os.time{ year = 2001, month = 1, day = i, hour = 12 })
 end
 
 -- The parts of the day a reader is told apart by.
@@ -1170,7 +1170,7 @@ function GeneralStats:cardOverview(w, h)
     -- how it compares with the range before (or since when, for all time)
     local note = ""
     if all then
-        if d.first then note = string.format(_("Since %s"), os.date("%b %Y", d.first)) end
+        if d.first then note = string.format(_("Since %s"), KoboldClock.expand("%b %Y", d.first)) end
     elseif d.prev_seconds and d.prev_seconds > 0 then
         local pct = math.floor((d.seconds - d.prev_seconds) / d.prev_seconds * 100 + 0.5)
         note = (pct >= 0 and "+" or "-") .. math.abs(pct) .. "% " .. VS_TEXT[self.range]()
@@ -1203,11 +1203,11 @@ function GeneralStats:cardChart(w, h, x, y)
     local caption, value
     if b then
         if self.range == "year" then
-            caption = os.date("%B %Y", b.ts)
+            caption = KoboldClock.expand("%B %Y", b.ts)
         elseif grouped then
-            caption = string.format("%s – %s", os.date("%d %b", b.ts), os.date("%d %b", b.ts_end))
+            caption = string.format("%s – %s", KoboldClock.expand("%d %b", b.ts), KoboldClock.expand("%d %b", b.ts_end))
         else
-            caption = os.date("%a %d %b", b.ts)
+            caption = KoboldClock.expand("%a %d %b", b.ts)
         end
         value = durationText(b.seconds)
     else
@@ -1505,7 +1505,7 @@ function GeneralStats:cardAllSummary(w, h)
         { tostring(d.pages or 0), _("Pages") },
         { tostring(d.days or 0),  _("Days") },
     }
-    if d.first then items[#items + 1] = { os.date("%b %Y", d.first), sinceWord(), 1.35 } end
+    if d.first then items[#items + 1] = { KoboldClock.expand("%b %Y", d.first), sinceWord(), 1.35 } end
     local pills_h = U(46)
     local pills = statPillsRow(inner, pills_h, items)
 
@@ -1966,13 +1966,13 @@ function GeneralStats:cardMonth(w, h, x, y)
     local icon_sz = U(14)
     local prev_w, next_w, m_lbl_w = 0, 0, 0
     if b then
-        cap = grey(os.date("%a %d %b", b.ts), 13, left_w)
+        cap = grey(KoboldClock.expand("%a %d %b", b.ts), 13, left_w)
         big_str = durationText(b.seconds)
         note = _("Tap again for month total")
     else
         local m_ts = d.month_ts or os.time()
         local fmt = (d.month_year and d.current_year and d.month_year ~= d.current_year) and "%B %Y" or "%B"
-        local mname = os.date(fmt, m_ts):gsub("^%l", string.upper)
+        local mname = KoboldClock.expand(fmt, m_ts):gsub("^%l", string.upper)
         can_prev = (d.month_ym ~= nil and d.min_month_ym ~= nil and d.min_month_ym ~= "" and d.month_ym > d.min_month_ym)
         can_next = (back > 0)
         if can_prev or can_next then
@@ -2052,7 +2052,7 @@ function GeneralStats:cardMonth(w, h, x, y)
     -- 2026-12-07 is a Monday
     local mon_ts = os.time{ year = 2026, month = 12, day = 7, hour = 12 }
     for col = 1, 7 do
-        local lbl = os.date("%a", mon_ts + (col - 1) * 86400)
+        local lbl = KoboldClock.expand("%a", mon_ts + (col - 1) * 86400)
         local c = lbl:match("^[%z\1-\127\194-\244][\128-\191]*") or ""
         wday_labels[col] = { text = c:upper() }
     end
@@ -2232,7 +2232,7 @@ function GeneralStats:cardWeek(w, h, x, y)
 
     -- the time and, beside it, the pages: the average of a day, or the day that is tapped. The pages of
     -- each day come with the slow query of the range (see data/stats.lua): until then "…" is shown.
-    local caption = b and os.date("%a %d %b", b.ts) or _("Reading time")
+    local caption = b and KoboldClock.expand("%a %d %b", b.ts) or _("Reading time")
     local pages_by_day = (d.buckets[1] and d.buckets[1].pages ~= nil)
     local value
     if b then
@@ -2388,7 +2388,7 @@ function GeneralStats:cardYearSummary(w, h, x, y)
     local has_best = (d.best_day_secs and d.best_day_secs > 0)
     local record_str = has_best and compactTime(d.best_day_secs) or "–"
     local record_cap = (has_best and d.best_day_ts)
-        and string.format(_("Best · %s"), os.date("%d %b", d.best_day_ts))
+        and string.format(_("Best · %s"), KoboldClock.expand("%d %b", d.best_day_ts))
         or _("Best day")
 
     local metrics, metrics_h = cellsRow(metrics_w, {
@@ -2495,7 +2495,7 @@ function GeneralStats:yearSpot(d, inner, spot_h)
     local title_str, right_str, books, empty_msg
     local bk = sel and d.buckets[sel]
     if bk then
-        title_str = os.date("%B %Y", bk.ts):gsub("^%l", string.upper)
+        title_str = KoboldClock.expand("%B %Y", bk.ts):gsub("^%l", string.upper)
         if bk.seconds > 0 then
             right_str = string.format("%s · %s", durationText(bk.seconds), daysText(bk.days or 0))
         end
@@ -3156,6 +3156,7 @@ function GeneralStats:init()
         self.ges_events = {
             TapStats = { GestureRange:new{ ges = "tap", range = self.dimen } },
             SwipeStats = { GestureRange:new{ ges = "swipe", range = self.dimen } },
+            HoldStats = { GestureRange:new{ ges = "hold", range = function() return self.shot_rect or Geom:new{ x = 0, y = 0, w = 0, h = 0 } end } },
         }
     end
 end
@@ -3255,6 +3256,9 @@ function GeneralStats:build()
     local goals_x = margin + content_w - close_size - refresh_gap - refresh_size - goals_gap - goals_w
     -- the pill is small now: the tap area takes a little room at its left too
     self.goals_rect = Geom:new{ x = goals_x - U(10), y = y, w = refresh_x - goals_x + U(10), h = header_h }
+    -- debug mode: a long press on the title (from the top edge of the screen to the bottom of the header, up
+    -- to the Goals pill) saves a screenshot, as the clock of the status bar does on Home and Library
+    self.shot_rect = Geom:new{ x = 0, y = 0, w = math.max(1, goals_x - U(10)), h = y + header_h }
     y = y + header_h
 
     self.seg_rects, self.chart_cols, self.month_cells, self.year_pills, self.dots_rect = {}, {}, {}, {}, nil
@@ -3640,6 +3644,14 @@ function GeneralStats:onTapStats(_ev, ges)
             return true
         end
     end
+    return true
+end
+
+-- Debug mode (Settings > Advanced settings > Based on Kobold, ten taps on the logo): a long press on the
+-- title saves a screenshot of this screen through KOReader's Screenshoter. Without debug mode it does nothing.
+function GeneralStats:onHoldStats(_ev, _ges)
+    local ok, on = pcall(function() return require("kobold.meta").debugOn() end)
+    if ok and on then KoboldWidgets.debugScreenshot() end
     return true
 end
 

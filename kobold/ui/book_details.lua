@@ -541,7 +541,7 @@ local function weekCard(days, w, bar_h, M, sel, footer)
     local caption_text, value_text = _("Last 7 days"), durationText(total)
     local day = sel and days[sel]
     if day then
-        caption_text, value_text = os.date("%a %d %b", day.ts), durationText(day.seconds)
+        caption_text, value_text = require("kobold.data.clock").expand("%a %d %b", day.ts), durationText(day.seconds)
     end
     local caption = TextWidget:new{
         text = caption_text, face = KoboldWidgets.secondaryFace(M.font - 1),
@@ -691,7 +691,7 @@ local function statsInlineRow(items, w, max_h, M)
         local made, fits = {}, true
         for i, it in ipairs(items) do
             local value = TextWidget:new{
-                text = os.date(fmt, it.ts), face = KoboldWidgets.face(size), bold = true,
+                text = require("kobold.data.clock").expand(fmt, it.ts), face = KoboldWidgets.face(size), bold = true,
             }
             local label = TextWidget:new{
                 text = it.caption .. ":", face = KoboldWidgets.secondaryFace(size),
@@ -1176,7 +1176,7 @@ function KoboldBookDetails:buildDetails(level)
     self.cover_rect = Geom:new{ x = x0, y = header_y, w = csw, h = csh }
     local cover = OverlapGroup:new{
         dimen = Geom:new{ w = cover_w, h = cover_h },
-        Rounded.cover(file, cover_w, cover_h),
+        Rounded.cover(file, cover_w, cover_h, { no_select = true }),
         CoverBadge.Overlay:new{
             w = cover_w, h = cover_h, rect = { x = 0, y = 0, w = csw, h = csh }, path = file,
         },
@@ -1222,7 +1222,7 @@ function KoboldBookDetails:buildDetails(level)
     local words = splitKeywords(props.keywords)
     if #words > 0 then rows[#rows + 1] = { label = _("Keywords"), chips = words } end
     local added = lfs.attributes(file, "modification")
-    if added then rows[#rows + 1] = { label = _("Added"), value = os.date("%d %b %Y", added) } end
+    if added then rows[#rows + 1] = { label = _("Added"), value = require("kobold.data.clock").expand("%d %b %Y", added) } end
     rows[#rows + 1] = { label = _("File name"), value = file:match("([^/]+)$") or file }
     local dir = file:match("^(.*)/[^/]+$")
     if dir then rows[#rows + 1] = { label = _("Path"), value = dir } end

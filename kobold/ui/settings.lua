@@ -24,8 +24,10 @@
 --     -- toggle:  setting = "transition",        tap flips the pref (true / nil);
 --     --          default = false                drawn with the same on / off glyph as scrubber_settings
 --     -- action:  callback = function() end      tap runs it
---     separator = true,                           a thin light gray line under the row (optional)
+--     separator = true,                           a thin gray line under the row, edge to edge (optional)
 --     on_hold  = function() end,                  runs when the row is held (optional; the rows of KOReader's menus)
+--     header_add = true,                          also a + in the header, left of the search button, that
+--                                                 does what tapping this row does (for pages with many rows)
 --     added    = true,                            a small tick after the name: already added (Add a chip)
 --     -- radio:   checked = bool,                a choice inside a choice page: draws a check,
 --     --          on_pick = function() end       tap runs on_pick and goes back one level
@@ -34,8 +36,8 @@
 -- Pages: "root" (the main screen), "general" (opening pill, instant exit, stable pages
 -- and the status bar), "appearance" (fonts, cover outline, rounded corners), "fonts" (the
 -- primary and the secondary font, opened from Appearance), "advanced" and one choice page per setting
--- (home_top, battery, stable_pages, clock_layout, clock_date_format, clock_pattern, library_list_rows, library_grid_rows,
--- font_primary, font_secondary), "library", "library_tabs"
+-- (home_top, battery, stable_pages, clock_layout, clock_date_format, clock_pattern,
+-- font_primary, font_secondary), "library_tabs"
 -- (the Library's tabs: order and on / off) and "library_tab:collections", and the
 -- actions: "actions" (the library of your own actions, with New action), "action:<id>"
 -- (one of them), "actions_home" (which ones the Actions chip of Home shows, and in
@@ -94,6 +96,9 @@ local KoboldSettings = InputContainer:extend{
     name = "kobold_settings",
     history = nil,
     current_view = "root",
+    -- The book-search icon is left out of the status bar: the header has the menu-search
+    -- button instead (see build).
+    status_no_search = true,
 }
 KoboldWidgets.addScreenEvents(KoboldSettings)
 
@@ -291,7 +296,7 @@ function KoboldSettings:getPageDefinition(page_id)
 
     -- The main screen: everything in one list.
     if page_id == "root" then
-        return {
+        local root = {
             title = _("Settings"),
             items = {
                 {
@@ -301,6 +306,11 @@ function KoboldSettings:getPageDefinition(page_id)
                 {
                     text = _("Appearance"), icon = "palette.svg", kind = "submenu", target = "appearance",
                     desc = _("Fonts, cover outline and rounded corners."),
+                },
+                {
+                    text = _("Layout"), icon = "grid.svg", kind = "action", chevron = true,
+                    callback = function() require("kobold.ui.layout_editor").show(self) end,
+                    desc = _("Rows and columns of a page of Home and of the Library, in list and in grid, with a drawing that shows how it will look."),
                 },
                 { section = _("Home") },
                 {
@@ -326,8 +336,8 @@ function KoboldSettings:getPageDefinition(page_id)
                 },
                 { section = _("Library") },
                 {
-                    text = _("Library options"), icon = { "library.svg", "grid.svg" }, kind = "submenu", target = "library",
-                    desc = _("The Library (My Books): its tabs (order, on / off) and how it lays out its books, in list and in grid view."),
+                    text = _("Tabs"), icon = { "my-books.svg", "grid.svg" }, kind = "submenu", target = "library_tabs",
+                    desc = _("The tabs along the top of the Library: Books, Authors, Series, Collections, Genres and Files. Put them in the order you like and turn off the ones you do not use."),
                 },
                 { section = _("Actions") },
                 {
@@ -340,15 +350,6 @@ function KoboldSettings:getPageDefinition(page_id)
                     value = (KoboldPrefs.get("action_center") == true) and _("On") or _("Off"),
                     desc = _("A first tab in KOReader's menu, on Home and in books: its switch and its pages (Quick settings, Current book, Recent books), which are on and in what order."),
                 },
-                { section = _("App") },
-                {
-                    text = _("Restart KiKome"), icon = "undo.svg", kind = "action",
-                    callback = function() self:restartKobold() end,
-                },
-                {
-                    text = _("Exit KiKome"), icon = "2square-arrow-right-enter.svg", kind = "action",
-                    callback = function() self:exitKobold() end,
-                },
                 { section = _("Other") },
                 {
                     text = _("KOReader Settings"), icon = { "koreader.svg", "tool-case.svg", "settings-2.svg" },
@@ -357,8 +358,22 @@ function KoboldSettings:getPageDefinition(page_id)
                 {
                     text = _("Advanced settings"), icon = "settings-2.svg", kind = "submenu", target = "advanced",
                 },
+                {
+                    text = _("Exit KiKome"), icon = "2square-arrow-right-enter.svg", kind = "action",
+                    callback = function() self:exitKobold() end,
+                },
             },
         }
+        -- opened from the Action center: KOReader's settings come first
+        if self.kor_first then
+            for i, item in ipairs(root.items) do
+                if item.target == "koreader_menus" then
+                    table.insert(root.items, 1, table.remove(root.items, i))
+                    break
+                end
+            end
+        end
+        return root
     end
 
     -- Appearance: fonts, cover outline and rounded corners.
@@ -391,13 +406,18 @@ function KoboldSettings:getPageDefinition(page_id)
             title = _("General"),
             items = {
                 {
-                    text = _("Opening and closing"), icon = "sparkles.svg", kind = "toggle",
+                    text = _("Book open/close banners"), icon = "sparkles.svg", kind = "toggle",
                     setting = "transition", default = false,
-                    desc = _("An \"Opening\" pill on the book's cover and a small \"Closing\" pill instead of KOReader's messages. Off: the same as KOReader."),
+                    desc = _("Shows an \"Opening\" banner on the book's cover when you open a book and a \"Closing\" one when you leave it, instead of KOReader's messages. Off: the same as KOReader."),
                 },
                 {
                     text = _("Instant exit from books"), icon = "flame.svg", kind = "toggle",
                     setting = "hot_park", default = true,
+                },
+                {
+                    text = _("Tap to select, tap again to open"), icon = "square-dot.svg", kind = "toggle",
+                    setting = "select_to_open", default = false,
+                    desc = _("The first tap on a book only selects it, with a thick black outline around its cover; a second tap opens it. Off: one tap opens the book."),
                 },
                 { section = _("Statistics") },
                 {
@@ -421,35 +441,6 @@ function KoboldSettings:getPageDefinition(page_id)
         -- The clock comes last: the Status bar section is the end of the page.
         for _i, item in ipairs(self:clockItems()) do page.items[#page.items + 1] = item end
         return page
-    end
-
-    -- Library (My Books): how it lays out its books.
-    if page_id == "library" then
-        local function rowsValue(key)
-            local v = tonumber(KoboldPrefs.get(key))
-            return v and tostring(v) or _("Automatic")
-        end
-        return {
-            title = _("Library"),
-            items = {
-                {
-                    text = _("Tabs"), icon = { "my-books.svg", "grid.svg" }, kind = "submenu", target = "library_tabs",
-                    desc = _("The tabs along the top of the Library: Books, Authors, Series, Collections, Genres and Files. Put them in the order you like and turn off the ones you do not use."),
-                },
-                { section = _("View: list") },
-                {
-                    text = _("Books per page"), icon = { "list.svg", "grid.svg" }, kind = "submenu",
-                    target = "library_list_rows", value = rowsValue("library_list_rows"),
-                    desc = _("Rows on lists with covers: Books, Series, Genres, and the books of an author, series, collection or genre. Automatic fits as many as the screen allows, as Home does."),
-                },
-                { section = _("View: grid") },
-                {
-                    text = _("Rows per page"), icon = "grid.svg", kind = "submenu",
-                    target = "library_grid_rows", value = rowsValue("library_grid_rows"),
-                    desc = _("Rows of covers in grid view. Automatic fits as many as the screen allows, as Home does."),
-                },
-            },
-        }
     end
 
     -- The Library's tabs: switch, name and up / down arrows, as the chips of
@@ -540,7 +531,7 @@ function KoboldSettings:getPageDefinition(page_id)
             items[#items + 1] = { kind = "note", text = _("No actions yet. Tap New action to make one.") }
         end
         items[#items + 1] = {
-            text = _("New action"), icon = "plus.svg", kind = "action",
+            text = _("New action"), icon = "plus.svg", kind = "action", header_add = true,
             desc = _("Pick what it runs (a KOReader action or a plugin), then give it a name and an icon. It shows on Home right away."),
             callback = function() Flow.add(changed) end,
         }
@@ -831,6 +822,10 @@ function KoboldSettings:getPageDefinition(page_id)
                     end,
                 },
                 {
+                    text = _("Restart KiKome"), icon = "refresh-cw.svg", kind = "action",
+                    callback = function() self:restartKobold() end,
+                },
+                {
                     text = _("Check for updates"), icon = "zap.svg", kind = "action",
                     value = KoboldMeta.VERSION and ("v" .. tostring(KoboldMeta.VERSION)) or nil,
                     callback = function()
@@ -858,7 +853,7 @@ function KoboldSettings:getPageDefinition(page_id)
             }
         end
         items[#items + 1] = {
-            text = _("Add a chip"), icon = "plus.svg", kind = "action",
+            text = _("Add a chip"), icon = "plus.svg", kind = "action", header_add = true,
             desc = _("A chip for one folder of your books, or for one collection. The chip takes its name."),
             callback = function()
                 if KoboldChips.isFull() then
@@ -896,19 +891,19 @@ function KoboldSettings:getPageDefinition(page_id)
                 text = _("To be read"), kind = "toggle",
                 get = function() return KoboldChips.collectionShown("tbr") end,
                 set = function(on) KoboldChips.setCollectionShown("tbr", on) end,
-                desc = _("List the To be read collection here, on Home. Off: it is hidden from this Collections. The Library has its own switch in Library options > Tabs > Collections."),
+                desc = _("List the To be read collection here, on Home. Off: it is hidden from this Collections. The Library has its own switch in Library > Tabs > Collections."),
             }
             items[#items + 1] = {
                 text = _("Favorites"), kind = "toggle",
                 get = function() return KoboldChips.collectionShown("favorites") end,
                 set = function(on) KoboldChips.setCollectionShown("favorites", on) end,
-                desc = _("List the Favorites collection here, on Home. Off: it is hidden from this Collections. The Library has its own switch in Library options > Tabs > Collections."),
+                desc = _("List the Favorites collection here, on Home. Off: it is hidden from this Collections. The Library has its own switch in Library > Tabs > Collections."),
             }
             items[#items + 1] = {
                 text = _("Uncollected"), kind = "toggle",
                 get = function() return KoboldChips.collectionShown(KoboldChips.NO_COLLECTION) end,
                 set = function(on) KoboldChips.setCollectionShown(KoboldChips.NO_COLLECTION, on) end,
-                desc = _("A list in this Collections, on Home, with the books that are in no collection. A book leaves it when you add it to one. Off: the list is hidden here. The Library has its own switch in Library options > Tabs > Collections."),
+                desc = _("A list in this Collections, on Home, with the books that are in no collection. A book leaves it when you add it to one. Off: the list is hidden here. The Library has its own switch in Library > Tabs > Collections."),
             }
         end
         if chip.kind == "folder" or chip.kind == "collection" then
@@ -1157,22 +1152,6 @@ function KoboldSettings:getPageDefinition(page_id)
         }, KoboldPrefs.get("battery") or "fill", function(id)
             KoboldPrefs.set("battery", id)
             broadcastChange()
-        end)
-    elseif page_id == "library_list_rows" then
-        local options = { { id = "auto", label = _("Automatic") } }
-        for n = KoboldPrefs.COVER_ROWS_MIN or 3, KoboldPrefs.COVER_ROWS_MAX or 8 do
-            options[#options + 1] = { id = n, label = tostring(n) }
-        end
-        return radioPage(_("Books per page"), options, tonumber(KoboldPrefs.get("library_list_rows")) or "auto", function(n)
-            KoboldPrefs.set("library_list_rows", n ~= "auto" and n or nil)
-        end)
-    elseif page_id == "library_grid_rows" then
-        local options = { { id = "auto", label = _("Automatic") } }
-        for n = 4, 6 do
-            options[#options + 1] = { id = n, label = tostring(n) }
-        end
-        return radioPage(_("Rows per page"), options, tonumber(KoboldPrefs.get("library_grid_rows")) or "auto", function(n)
-            KoboldPrefs.set("library_grid_rows", n ~= "auto" and n or nil)
         end)
     end
 
@@ -1536,17 +1515,8 @@ local function buildRow(item, w)
     if #right > 0 then
         group[#group + 1] = RightContainer:new{ dimen = Geom:new{ w = w, h = row_h }, right }
     end
-    -- A thin light gray line along the bottom of the row (KOReader's menus mark the end
-    -- of a group of rows this way).
-    if item.separator then
-        local line_h = math.max(1, scale(1))
-        local line = LineWidget:new{
-            dimen = Geom:new{ w = w, h = line_h },
-            background = Blitbuffer.COLOR_LIGHT_GRAY,
-        }
-        line.overlap_offset = { 0, row_h - line_h }
-        group[#group + 1] = line
-    end
+    -- (The thin line under a row that ends a group is not part of the row: build() notes
+    -- where it goes and paintTo draws it from edge to edge.)
     return KoboldWidgets.fixed(w, row_h, group)
 end
 
@@ -1576,6 +1546,99 @@ local function buildNote(item, w)
     })
 end
 
+-- The top of a Settings page, from the status bar down to the grey divider. The Layout editor
+-- (layout_editor.lua) uses it too, so it looks like one more submenu of Settings.
+-- opts: w, title, title_icon, has_back, add_item, status_bar.
+-- Returns { widget, h, close_rect, search_rect, plus_rect, back_rect } (rects in screen pixels).
+local function buildHeader(opts)
+    local W         = opts.w
+    local bar       = KoboldMetrics.statusBar()
+    local margin    = bar.margin
+    local content_w = W - 2 * margin
+    local header_h  = scale(64)
+    local line_h    = scale(3)
+    local back_sz   = scale(28)
+    local close_sz  = scale(26)
+    local search_sz = scale(26)
+    local plus_sz   = scale(26)
+    local icon_gap  = scale(30)   -- between the search button and the X
+    local head_y    = bar.bottom
+    local add_item  = opts.add_item
+
+    -- Header: [back] title ........ [search] [X]
+    -- The taps: the X owns everything from the middle of the gap to the right edge, the
+    -- search button the same on its side.
+    local split_x = W - margin - close_sz - math.floor(icon_gap / 2)
+    local close_rect = Geom:new{ x = split_x, y = head_y, w = W - split_x, h = header_h }
+    local search_x = W - margin - close_sz - icon_gap - search_sz - math.floor(icon_gap / 2)
+    local search_rect = Geom:new{ x = search_x, y = head_y, w = split_x - search_x, h = header_h }
+    -- The + of a page with an "add" row sits left of the search button and owns the gap on its side.
+    local plus_rect
+    if add_item then
+        local plus_x = search_x - icon_gap - plus_sz - math.floor(icon_gap / 2)
+        plus_rect = Geom:new{ x = plus_x, y = head_y, w = search_x - plus_x, h = header_h }
+    end
+    -- The whole title line goes back (everything left of the first button), not only the arrow.
+    local first_button_x = plus_rect and plus_rect.x or search_rect.x
+    local back_rect = opts.has_back and Geom:new{ x = 0, y = head_y, w = first_button_x, h = header_h } or nil
+
+    local title_group = HorizontalGroup:new{}
+    if opts.has_back then
+        title_group[#title_group + 1] = loadSvg("chevron-left.svg", back_sz)
+            or TextWidget:new{ text = "‹", face = KoboldWidgets.face(30) }
+        title_group[#title_group + 1] = HorizontalSpan:new{ width = scale(12) }
+    end
+    -- A page about one action shows the action's icon left of its name.
+    local title_icon = opts.title_icon and loadSvg(opts.title_icon, scale(32)) or nil
+    local title_room = content_w - close_sz - search_sz - icon_gap - scale(80)
+    if add_item then title_room = title_room - plus_sz - icon_gap end
+    if title_icon then
+        title_group[#title_group + 1] = title_icon
+        title_group[#title_group + 1] = HorizontalSpan:new{ width = scale(14) }
+        title_room = title_room - scale(32) - scale(14)
+    end
+    title_group[#title_group + 1] = TextWidget:new{
+        text = opts.title or _("Settings"), face = KoboldWidgets.face(24), bold = true,
+        max_width = title_room,
+    }
+    local header = OverlapGroup:new{
+        dimen = Geom:new{ w = content_w, h = header_h },
+        LeftContainer:new{ dimen = Geom:new{ w = content_w, h = header_h }, title_group },
+        RightContainer:new{
+            dimen = Geom:new{ w = content_w, h = header_h },
+            HorizontalGroup:new{
+                align = "center",
+                add_item and (loadSvg("plus.svg", plus_sz) or TextWidget:new{ text = "+", face = KoboldWidgets.face(30) }) or VerticalSpan:new{ width = 0 },
+                add_item and HorizontalSpan:new{ width = icon_gap } or HorizontalSpan:new{ width = 0 },
+                -- the same search icon the status bar has in the other screens
+                KoboldWidgets.customIcon("search", search_sz,
+                    KoboldWidgets.hasIcon("lookup.search") and "lookup.search" or "appbar.search"),
+                HorizontalSpan:new{ width = icon_gap },
+                KoboldWidgets.icon("close", close_sz),
+            },
+        },
+    }
+
+    -- Status bar and header keep the side margin; the divider below them runs
+    -- edge to edge; the rows start at the side margin again.
+    local top = FrameContainer:new{
+        bordersize = 0, padding = 0,
+        padding_top = bar.top, padding_left = margin, padding_right = margin,
+        VerticalGroup:new{ align = "left", opts.status_bar, header },
+    }
+    local divider = LineWidget:new{
+        dimen = Geom:new{ w = W, h = line_h },
+        background = Blitbuffer.COLOR_LIGHT_GRAY,
+    }
+    return {
+        widget = VerticalGroup:new{ align = "left", top, divider },
+        h = head_y + header_h + line_h,
+        close_rect = close_rect, search_rect = search_rect,
+        plus_rect = plus_rect, back_rect = back_rect,
+    }
+end
+KoboldSettings.buildHeader = buildHeader
+
 function KoboldSettings:build()
     local W, H = self.dimen.w, self.dimen.h
     local bar       = KoboldMetrics.statusBar()
@@ -1584,18 +1647,23 @@ function KoboldSettings:build()
     local status_h  = bar.h
     local header_h  = scale(64)
     local line_h    = scale(3)
-    local title_sz  = scale(26)
-    local back_sz   = scale(28)
-    local close_sz  = scale(26)
+    local rule_h    = math.max(1, scale(1))
     local bar_w     = scale(24)
     local bar_gap   = scale(12)
 
     local data  = self:getPageDefinition(self.current_view)
     local items = data.items or {}
     local has_back = #self.history > 0
+    -- the row of the page that adds something (New action, Add a chip): the header gets a + for it
+    self.add_item = nil
+    for _i, it in ipairs(items) do
+        if it.header_add and not it.disabled then
+            self.add_item = it
+            break
+        end
+    end
 
     -- Screen y where the rows start, and the room they have.
-    local top_margin = bar.top
     local head_y     = bar.bottom
     local rows_top   = head_y + header_h + line_h
     local max_h      = H - rows_top - margin
@@ -1614,10 +1682,22 @@ function KoboldSettings:build()
     local list = VerticalGroup:new{ align = "left" }
     local hits = {}
     local chip_rows = {}   -- the chip rows of this page, to find the one a drag is over
+    -- The thin gray lines between groups of rows (y of each), drawn by paintTo from the
+    -- left edge of the screen to the right one (to the page bar when there is one).
+    local rules = {}
+    local function addRule(y)
+        local prev = rules[#rules]
+        if prev and prev >= y - rule_h then return end   -- one line is enough
+        rules[#rules + 1] = y
+    end
+    self.rule_w = (self.pages > 1) and (margin + list_w) or W
+    self.rule_h = rule_h
     local cy = rows_top
     for i = first, last do
         local item = items[i]
         if item.section then
+            -- a line above every section heading, except at the top of the page
+            if i > first then addRule(cy) end
             list[#list + 1] = buildSection(item, list_w)
             cy = cy + sectionHeight()
         elseif item.kind == "note" then
@@ -1644,10 +1724,13 @@ function KoboldSettings:build()
                     item = item,
                 }
             end
+            -- the line KOReader's menus draw under a row that ends a group
+            if item.separator and i < last then addRule(cy + rowHeight() - rule_h) end
             cy = cy + rowHeight()
         end
     end
     self.hits = hits
+    self.rules = rules
     self.chip_rows = chip_rows
     -- the part of the screen the rows use: what a drag redraws
     self.list_rect = Geom:new{ x = 0, y = rows_top, w = W, h = max_h }
@@ -1655,50 +1738,13 @@ function KoboldSettings:build()
     self.bar = { w = bar_w, h = max_h, page = self.page, pages = self.pages, arrow = scale(22) }
     self.bar_rect = Geom:new{ x = margin + list_w, y = rows_top, w = bar_w + bar_gap + margin, h = max_h }
 
-    -- Header: [back] title ........ [X]
-    local close_hit = scale(64)
-    self.close_rect = Geom:new{ x = W - margin - close_hit, y = head_y, w = close_hit + margin, h = header_h }
-    -- The whole title line goes back (everything left of the X), not only the arrow.
-    self.back_rect = has_back and Geom:new{ x = 0, y = head_y, w = self.close_rect.x, h = header_h } or nil
+    local head = buildHeader{
+        w = W, title = data.title, title_icon = data.title_icon,
+        has_back = has_back, add_item = self.add_item, status_bar = self.status_bar,
+    }
+    self.close_rect, self.search_rect = head.close_rect, head.search_rect
+    self.plus_rect, self.back_rect = head.plus_rect, head.back_rect
 
-    local title_group = HorizontalGroup:new{}
-    if has_back then
-        title_group[#title_group + 1] = loadSvg("chevron-left.svg", back_sz)
-            or TextWidget:new{ text = "‹", face = KoboldWidgets.face(30) }
-        title_group[#title_group + 1] = HorizontalSpan:new{ width = scale(12) }
-    end
-    -- A page about one action shows the action's icon left of its name.
-    local title_icon = data.title_icon and loadSvg(data.title_icon, scale(32)) or nil
-    local title_room = content_w - close_sz - scale(80)
-    if title_icon then
-        title_group[#title_group + 1] = title_icon
-        title_group[#title_group + 1] = HorizontalSpan:new{ width = scale(14) }
-        title_room = title_room - scale(32) - scale(14)
-    end
-    title_group[#title_group + 1] = TextWidget:new{
-        text = data.title or _("Settings"), face = KoboldWidgets.face(24), bold = true,
-        max_width = title_room,
-    }
-    local header = OverlapGroup:new{
-        dimen = Geom:new{ w = content_w, h = header_h },
-        LeftContainer:new{ dimen = Geom:new{ w = content_w, h = header_h }, title_group },
-        RightContainer:new{
-            dimen = Geom:new{ w = content_w, h = header_h },
-            KoboldWidgets.icon("close", close_sz),
-        },
-    }
-
-    -- Status bar and header keep the side margin; the divider below them runs
-    -- edge to edge; the rows start at the side margin again.
-    local top = FrameContainer:new{
-        bordersize = 0, padding = 0,
-        padding_top = top_margin, padding_left = margin, padding_right = margin,
-        VerticalGroup:new{ align = "left", self.status_bar, header },
-    }
-    local divider = LineWidget:new{
-        dimen = Geom:new{ w = W, h = line_h },
-        background = Blitbuffer.COLOR_LIGHT_GRAY,
-    }
     local rows = FrameContainer:new{
         bordersize = 0, padding = 0, padding_left = margin,
         self.pages > 1 and HorizontalGroup:new{
@@ -1714,7 +1760,7 @@ function KoboldSettings:build()
         width = W, height = H,
         bordersize = 0, padding = 0, margin = 0,
         background = Blitbuffer.COLOR_WHITE,
-        VerticalGroup:new{ align = "left", top, divider, rows },
+        VerticalGroup:new{ align = "left", head.widget, rows },
     }
 end
 
@@ -1970,9 +2016,47 @@ end
 
 function KoboldSettings:itemAt(pos)
     for _i, hit in ipairs(self.hits or {}) do
-        if pos:intersectWith(hit.rect) then return hit.item, hit.zone end
+        if pos:intersectWith(hit.rect) then return hit.item, hit.zone, hit.rect end
     end
     return nil
+end
+
+-- A tapped row turns black for a moment (its text and icons come out white), and then does
+-- what it does. The band runs the whole width of the screen, so it reaches the edges
+-- whatever the margins of the list (up to the page bar, when there is one). It is painted by
+-- inverting the row as it is drawn, so everything in it -- the svg icons, the switch, the
+-- chevron -- is inverted too. (The grip of a chip row does nothing on a tap, so it does
+-- not light up.)
+local PRESS_S = 0.15
+
+function KoboldSettings:pressBand()
+    local pr = self.pressed
+    return pr and Geom:new{ x = 0, y = pr.y, w = self.rule_w or self.dimen.w, h = pr.h } or nil
+end
+
+function KoboldSettings:pressThen(item, zone, rect)
+    if self.pressing then return end
+    if not rect or (item.kind == "chip" and zone == "grip") then
+        self:activate(item, zone)
+        return
+    end
+    self.pressing = true
+    self.pressed = { y = rect.y, h = rect.h }
+    UIManager:setDirty(self, "ui", self:pressBand())
+    UIManager:forceRePaint()
+    UIManager:scheduleIn(PRESS_S, function()
+        local band = self:pressBand()
+        self.pressing = false
+        self.pressed = nil
+        if self.closed then return end
+        local before = self[1]
+        self:activate(item, zone)
+        -- what the row did did not redraw the page (it opened another window, ...):
+        -- the band is cleared here
+        if not self.closed and self[1] == before and band then
+            UIManager:setDirty(self, "ui", band)
+        end
+    end)
 end
 
 function KoboldSettings:init()
@@ -2003,6 +2087,14 @@ function KoboldSettings:init()
             self:refreshList()
             return
         end
+        if self.plus_rect and ges.pos:intersectWith(self.plus_rect) then
+            self:activate(self.add_item)
+            return
+        end
+        if ges.pos:intersectWith(self.search_rect) then
+            self:onShowMenuSearch()
+            return
+        end
         if self.back_rect and ges.pos:intersectWith(self.back_rect) then
             self:popView()
             return
@@ -2015,8 +2107,8 @@ function KoboldSettings:init()
             KoboldWidgets.pageBarTap(ges.pos.y - self.bar_rect.y, self.bar, function(p) self:goToPage(p) end)
             return
         end
-        local item, zone = self:itemAt(ges.pos)
-        if item then self:activate(item, zone) end
+        local item, zone, rect = self:itemAt(ges.pos)
+        if item then self:pressThen(item, zone, rect) end
     end)
 
     self:registerTouchZones({
@@ -2066,6 +2158,18 @@ function KoboldSettings:paintTo(bb, x, y)
     -- Painted before the rotation event arrived: lay it out first.
     if not self.closed and KoboldMetrics.sizeChanged(self) then self:relayout() end
     InputContainer.paintTo(self, bb, x, y)
+    -- the thin gray lines between groups of rows, from edge to edge
+    if self.rules and #self.rules > 0 then
+        local rw, rh = self.rule_w or self.dimen.w, self.rule_h or 1
+        for _i, ry in ipairs(self.rules) do
+            bb:paintRect(x, y + ry, rw, rh, Blitbuffer.COLOR_LIGHT_GRAY)
+        end
+    end
+    -- the row being pressed: black, with its text and icons inverted to white
+    local pr = self.pressed
+    if pr then
+        bb:invertRect(x, y + pr.y, self.rule_w or self.dimen.w, pr.h)
+    end
 end
 
 function KoboldSettings:refresh()
@@ -2089,8 +2193,9 @@ end
 
 -- `view` (optional): a page to open straight on, e.g. "shelves"; Back goes to the
 -- main list from there.
-function KoboldSettings.show(view)
-    local w = KoboldSettings:new{}
+-- `opts.kor_first`: the first row of the main screen is KOReader's settings.
+function KoboldSettings.show(view, opts)
+    local w = KoboldSettings:new{ kor_first = opts and opts.kor_first }
     if type(view) == "string" and view ~= "root" then
         w.history = { "root" }
         w.current_view = view

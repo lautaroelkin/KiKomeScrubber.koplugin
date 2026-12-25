@@ -14,11 +14,13 @@
 --                                   KOReader's menu ("library" or "book"); returns the page id
 --   KoreaderPages.page(screen, page_id)  the page definition (Settings format) for a
 --                                   page id that starts with "kor:"
---   KoreaderPages.search(screen)    "Menu search" (Help in the main menu): asks for a word,
---                                   looks for it in every menu, lists what it finds and opens
---                                   the page of the one tapped. KOReader's own row sends an
---                                   event only its own menu window listens to, so here the
---                                   Settings window answers it (settings.lua, onShowMenuSearch)
+--   KoreaderPages.search(screen)    "Menu search" (Help in the main menu, and the search button
+--                                   in the header of Settings): asks for a word with KiKome's own
+--                                   keyboard, looks for it in KiKome's settings and in every
+--                                   KOReader menu, lists what it finds and opens the page of the
+--                                   one tapped. KOReader's own row sends an event only its own
+--                                   menu window listens to, so here the Settings window answers
+--                                   it (settings.lua, onShowMenuSearch)
 --
 -- A page is made by a function that gives its rows; `screen` keeps them by page id
 -- (screen.kor_sources), and the page of a submenu is "<page of its parent>/<its
@@ -170,6 +172,8 @@ local MAX_SEARCH_ROWS = 4000   -- a safety stop: plugins can build very long men
 local function findRows(screen, scope, query)
     local needle = query:lower()
     local results, visited, count = {}, {}, 0
+    -- where the result is: KOReader's menu of the library, or the one of the open book
+    local origin = (scope == "book") and (_("KOReader") .. " (" .. _("Book") .. ")") or _("KOReader")
     local function walk(list, page_id, trail, depth)
         if depth > 8 or visited[list] or list.ignored_by_menu_search then return end
         visited[list] = true
@@ -180,7 +184,11 @@ local function findRows(screen, scope, query)
                 local title = Menus.title(row)
                 if title and title ~= "" then
                     if title:lower():find(needle, 1, true) then
-                        results[#results + 1] = { title = title, trail = table.concat(trail, " \u{203A} "), page_id = page_id }
+                        results[#results + 1] = {
+                            title = title, page_id = page_id,
+                            tab = trail[1],   -- KOReader's tab, to filter by
+                            trail = origin .. " \u{203A} " .. table.concat(trail, " \u{203A} "),
+                        }
                     end
                     if Menus.hasChildren(row) then
                         local child_id = registerChild(screen, page_id, i, row, title)
@@ -207,11 +215,10 @@ end
 -- Opens `page_id` inside Settings > KOReader Settings, with each page above it
 -- in the history so Back goes up through them.
 local function openPage(screen, page_id)
-    local base = {}
-    for _i, view in ipairs(screen.history) do
-        base[#base + 1] = view
-        if view == "koreader_menus" then break end
-    end
+    -- Back goes up from the page through its parents, then the list of KOReader's menus, then
+    -- the main screen: whichever page the search was started from (the search button of the
+    -- header works on every page of Settings)
+    local base = { "root", "koreader_menus" }
     local acc = ""
     local chain = {}
     for part in page_id:gmatch("[^/]+") do
@@ -227,57 +234,211 @@ local function openPage(screen, page_id)
     screen:refresh()
 end
 
-local function showResults(screen, scope, query, results)
+-- Opens a page of KiKome's own settings, with the pages above it in the history so Back goes
+-- up through them (`ancestors` runs from "root" down to the parent of the page).
+local function openKikomePage(screen, page_id, ancestors)
+    local history = {}
+    for k, id in ipairs(ancestors or {}) do history[k] = id end
+    screen.history = history
+    screen.current_view = page_id
+    screen.page = 1
+    screen:refresh()
+end
+
+-- ── KiKome's own settings ──────────────────────────────────────────────────
+-- Every row (and section heading) of KiKome's Settings whose name has `query` in it, found by
+-- walking the pages from the main screen through their submenus, as
+-- { title, trail ("KiKome › General"), page_id (the page that holds it), ancestors }.
+-- A row whose name does not match but whose explanation does comes after those that match
+-- by name. KOReader's menus have their own walk (findRows); the choices inside a choice page
+-- (the fonts, "Fill" / "Percentage") are not listed, their page is.
+local MAX_KIKOME_RESULTS = 200
+
+local function findKikome(screen, query)
+    local needle = query:lower()
+    local by_name, by_desc = {}, {}
+    local visited, count = {}, 0
+    local sep = " \u{203A} "
+    local function copy(list)
+        local out = {}
+        for k, v in ipairs(list) do out[k] = v end
+        return out
+    end
+    local function walk(page_id, ancestors, trail, depth)
+        if visited[page_id] or depth > 6 then return end
+        visited[page_id] = true
+        local ok, def = pcall(screen.getPageDefinition, screen, page_id)
+        if not ok or type(def) ~= "table" or type(def.items) ~= "table" then return end
+        local here = copy(trail)
+        if depth > 0 and def.title and def.title ~= "" then here[#here + 1] = def.title end
+        local trail_text = table.concat(here, sep)
+        local below = copy(ancestors)
+        below[#below + 1] = page_id
+        for _i, item in ipairs(def.items) do
+            count = count + 1
+            if count > MAX_SEARCH_ROWS or #by_name + #by_desc >= MAX_KIKOME_RESULTS then return end
+            local name = item.section or item.text
+            if type(name) == "string" and name ~= "" and item.kind ~= "note" and item.kind ~= "radio" then
+                local entry = { title = name, trail = trail_text, page_id = page_id, ancestors = ancestors }
+                if name:lower():find(needle, 1, true) then
+                    by_name[#by_name + 1] = entry
+                elseif type(item.desc) == "string" and item.desc:lower():find(needle, 1, true) then
+                    by_desc[#by_desc + 1] = entry
+                end
+            end
+            if item.kind == "submenu" and type(item.target) == "string" then
+                local target = item.target
+                -- KOReader's pages are searched by findRows
+                if target:sub(1, 4) ~= "kor:" and target ~= "koreader_menus" then
+                    walk(target, below, here, depth + 1)
+                end
+            end
+        end
+    end
+    walk("root", {}, { _("KiKome") }, 0)
+    for _i, entry in ipairs(by_desc) do by_name[#by_name + 1] = entry end
+    return by_name
+end
+
+-- A filter is nil (everything), "kikome", "koreader" or "tab:<name of KOReader's tab>".
+local function matches(r, filter)
+    if not filter then return true end
+    if filter == "kikome" then return r.ancestors ~= nil end
+    if filter == "koreader" then return r.ancestors == nil end
+    return r.ancestors == nil and filter == "tab:" .. tostring(r.tab)
+end
+
+local function filterName(filter)
+    if filter == "kikome" then return _("KiKome") end
+    if filter == "koreader" then return _("KOReader") end
+    return filter and filter:sub(5) or nil
+end
+
+-- The filter's sheet, over the results: everything, each of the two, and KOReader's tabs, each
+-- with how many results it has (those with none are left out). "New search" at its top right.
+local function showFilter(screen, results, picker)
+    local current = picker.state.filter or "all"
+    local function pick(id)
+        picker.state.filter = (id ~= "all") and id or nil
+        picker:reload(true)
+    end
+    local function option(list, text, id)
+        local n = 0
+        for _i, r in ipairs(results) do
+            if matches(r, (id ~= "all") and id or nil) then n = n + 1 end
+        end
+        if n > 0 then list[#list + 1] = { id = id, label = text .. " (" .. n .. ")" } end
+    end
+    local sources, tabs, seen = {}, {}, {}
+    option(sources, _("All results"), "all")
+    option(sources, _("KiKome"), "kikome")
+    option(sources, _("KOReader"), "koreader")
+    for _i, r in ipairs(results) do
+        if not r.ancestors and r.tab and not seen[r.tab] then
+            seen[r.tab] = true
+            option(tabs, r.tab, "tab:" .. r.tab)
+        end
+    end
+    local rows = { { options = sources, selected = current, close = true, on_pick = pick } }
+    if #tabs > 0 then
+        rows[#rows + 1] = {
+            label = _("KOReader tabs"), options = tabs, selected = current,
+            close = true, on_pick = pick,
+        }
+    end
+    require("kobold.ui.option_sheet").show{
+        title = _("Filter"),
+        rows = rows,
+        action = {
+            label = _("New search"),
+            -- the results stay until another word is searched
+            on_tap = function() KoreaderPages.search(screen, picker) end,
+        },
+    }
+end
+
+local function showResults(screen, query, results)
     require("kobold.ui.list_picker").show{
         title = _("Menu search"),
-        action_label = _("Search"),
-        subtitle = query,
+        action_label = _("Filter"),
+        keep_open = true,
+        subtitle = function(picker)
+            local name = filterName(picker.state.filter)
+            return name and (query .. " \u{00B7} " .. name) or query
+        end,
         empty_text = string.format(_("No results for “%s”."), query),
-        rows = function()
+        rows = function(picker)
+            -- (the picker has its state by the time it reads the rows)
             local rows = {}
             for _i, r in ipairs(results) do
-                rows[#rows + 1] = { text = r.title, sub = r.trail, marker = "chevron", icon = "settings-2", result = r }
+                if matches(r, picker.state.filter) then
+                    rows[#rows + 1] = {
+                        text = r.title, sub = r.trail, marker = "chevron",
+                        icon = r.ancestors and "kobold" or "koreader", result = r,
+                    }
+                end
             end
             return rows
         end,
         on_tap = function(row, picker)
             picker:dismiss()
-            openPage(screen, row.result.page_id)
+            local r = row.result
+            if r.ancestors then
+                openKikomePage(screen, r.page_id, r.ancestors)
+            else
+                openPage(screen, r.page_id)
+            end
         end,
-        -- the black pill starts another search
-        on_finish = function() KoreaderPages.search(screen) end,
+        on_finish = function(picker) showFilter(screen, results, picker) end,
     }
 end
 
-function KoreaderPages.search(screen)
+-- Looks for `query` in KiKome's settings and in KOReader's menus, and shows what it finds.
+local function runSearch(screen, scope, query)
+    if not query or query == "" then return end
+    G_reader_settings:saveSetting("menu_search_string", query)
+    local results = {}
+    local ok_own, own = pcall(findKikome, screen, query)
+    if ok_own and type(own) == "table" then
+        for _i, r in ipairs(own) do results[#results + 1] = r end
+    end
+    -- From inside one of KOReader's pages: that menu. From anywhere else: the library's menu,
+    -- and the book's too when a book is open (or parked under KiKome).
+    local scopes = { scope }
+    if not (screen.current_view or ""):match("^kor:") then
+        scopes = { "library" }
+        local ok_reader, reader = pcall(Menus.readerMenu)
+        if ok_reader and reader then scopes[2] = "book" end
+    end
+    for _i, which in ipairs(scopes) do
+        local ok_kor, kor = pcall(findRows, screen, which, query)
+        if ok_kor and type(kor) == "table" then
+            for _j, r in ipairs(kor) do results[#results + 1] = r end
+        end
+    end
+    if #results == 0 then
+        Toast.show(string.format(_("No results for “%s”."), query))
+        return
+    end
+    showResults(screen, query, results)
+end
+
+-- `old` (optional): the results on screen, which the new search replaces.
+function KoreaderPages.search(screen, old)
     local scope = (screen.current_view or ""):match("^kor:(%a+):") or "library"
-    local InputDialog = require("ui/widget/inputdialog")
-    local UIManager = require("ui/uimanager")
-    local dialog
-    dialog = InputDialog:new{
+    -- KiKome's own prompt and keyboard (not KOReader's input dialog). The last word searched
+    -- is there to be changed; Search works with it as it is.
+    require("kobold.ui.rename_prompt").show{
         title = _("Menu search"),
-        input = G_reader_settings:readSetting("menu_search_string") or "",
-        buttons = {{
-            { text = _("Cancel"), id = "close", callback = function() UIManager:close(dialog) end },
-            {
-                text = _("Search"), is_enter_default = true,
-                callback = function()
-                    local query = dialog:getInputText()
-                    UIManager:close(dialog)
-                    if not query or query == "" then return end
-                    G_reader_settings:saveSetting("menu_search_string", query)
-                    local ok, results = pcall(findRows, screen, scope, query)
-                    if not ok or #results == 0 then
-                        Toast.show(string.format(_("No results for “%s”."), query))
-                        return
-                    end
-                    showResults(screen, scope, query, results)
-                end,
-            },
-        }},
+        text = G_reader_settings:readSetting("menu_search_string") or "",
+        placeholder = _("Search settings"),
+        save_text = _("Search"),
+        allow_unchanged = true,
+        on_save = function(query)
+            if old then old:dismiss() end
+            runSearch(screen, scope, query)
+        end,
     }
-    UIManager:show(dialog)
-    dialog:onShowKeyboard()
     return true
 end
 

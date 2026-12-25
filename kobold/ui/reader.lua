@@ -60,11 +60,18 @@ end
 -- annotations list of Book Details.
 function KoboldReader.open(screen, file, opts)
     opts = opts or {}
+    -- A selected cover (see tapOpen) stays outlined while the "Opening" pill is on it, so
+    -- the cover does not go off and on again; it is let go when the book is open (see
+    -- KoboldReader.opened). With no pill there is nothing to wait for.
+    if not require("kobold.ui.transition").enabled() then
+        require("kobold.ui.widgets").setSelectedFile(nil)
+    end
     -- The same book is parked under KiKome: bring it back as it was, with
     -- no loading (see park.lua). The screen it is opened from is the one to
     -- come back to when the book is left again.
     local Park = require("kobold.ui.park")
     if Park.isParked() and Park.parkedFile() == file and Park.unpark(screen) then
+        require("kobold.ui.widgets").setSelectedFile(nil)
         KoboldSession.rememberScreen(screen)
         if opts.annotation then
             UIManager:nextTick(function() KoboldReader.gotoAnnotation(nil, opts.annotation) end)
@@ -102,7 +109,10 @@ function KoboldReader.open(screen, file, opts)
             local pos = (not opts.pill_screen) and require("kobold.ui.taps").recentPos() or nil
             if CoverBadge.setOpening(file, pill_screen, pos) then
                 painted = CoverBadge.openingRegion()
-                UIManager:scheduleIn(15, function() CoverBadge.clearOpening(pill_screen, true) end)
+                UIManager:scheduleIn(15, function()
+                    require("kobold.ui.widgets").setSelectedFile(nil)
+                    CoverBadge.clearOpening(pill_screen, true)
+                end)
             else
                 -- No cover of this book is on screen to carry the pill (a
                 -- list without covers, a screen not painted yet): the opening
@@ -136,6 +146,8 @@ function KoboldReader.open(screen, file, opts)
         if not ok then
             pending_goto = nil
             KoboldReader.opened(pill_screen, true)
+            -- no pill to repaint the cover: it is repainted here, without the selection
+            if not Transition.enabled() then UIManager:setDirty(pill_screen, "ui") end
             if opts.on_fail then opts.on_fail() end
             require("kobold.ui.toast").error(_("Could not open the book: ") .. tostring(err), { timeout = 6 })
         end
@@ -153,6 +165,8 @@ end
 -- The book is open (or could not be opened): takes away the "Opening" pill
 -- and the cover splash. With `refresh`, the cover is repainted too.
 function KoboldReader.opened(pill_screen, refresh)
+    -- first the selection, so the cover that clearOpening repaints comes out without it
+    require("kobold.ui.widgets").setSelectedFile(nil)
     CoverBadge.clearOpening(pill_screen, refresh)
     require("kobold.ui.cover_splash").close()
 end
@@ -174,7 +188,23 @@ local last_tap = nil  -- { file, ms }
 
 -- Opens `file` from a tap. In double-tap mode the first tap only arms it:
 -- a second tap on the same book within the time limit opens it.
+--
+-- With Settings > General > "Tap to select, tap again to open" the first tap
+-- only selects the book (its cover is painted with a thick black outline, see
+-- widgets.lua) and a tap on the selected book opens it, however long after.
+-- A tap on another book moves the selection to it.
 function KoboldReader.tapOpen(screen, file, opts)
+    if require("kobold.data.prefs").get("select_to_open") == true and file then
+        local Widgets = require("kobold.ui.widgets")
+        if Widgets.isSelected(file) then
+            return KoboldReader.open(screen, file, opts)  -- open() lets the selection go once the book is open
+        end
+        Widgets.setSelectedFile(file)
+        -- The covers are painted again, and the one selected comes out outlined.
+        UIManager:setDirty(screen, "ui")
+        require("kobold.ui.refresh").settle(screen, function() return screen and screen.dimen end)
+        return
+    end
     local mode, timeout_ms = tapMode()
     if mode == "single" then return KoboldReader.open(screen, file, opts) end
     local now = os.time() * 1000 + math.floor((os.clock() % 1) * 1000)

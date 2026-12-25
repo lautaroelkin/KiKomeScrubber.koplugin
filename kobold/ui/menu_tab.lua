@@ -438,6 +438,96 @@ function Dots:centers(x0)
     return out
 end
 
+-- With KOReader's menu hidden there are no tabs, and the panel has a row of its own above and
+-- below it instead of KOReader's footer. Above: the battery and the status bar's clock (as chosen
+-- in Settings) at the left, the page lines at the right.
+local TopRow = Widget:extend{ touch_menu = nil, dots = nil, width = 0 }
+
+function TopRow:init()
+    local KoboldClock   = require("kobold.data.clock")
+    local KoboldBattery = require("kobold.ui.battery")
+    local KoboldWidgets = require("kobold.ui.widgets")
+    local lines = KoboldClock.lines()
+    local face = KoboldWidgets.face(#lines == 1 and 16 or 13)
+    self.clock = VerticalGroup:new{ align = "left" }
+    for _i, line in ipairs(lines) do
+        self.clock[#self.clock + 1] = TextWidget:new{
+            text = line, face = face, max_width = math.floor(self.width * 0.55),
+        }
+    end
+    local size = U(26)
+    self.battery = KoboldBattery:new{
+        size = math.floor(size * (KoboldWidgets.koboldIcons() and 1.15 or 1.3)),
+        slot_h = size, style = KoboldPrefs.get("battery"),
+    }
+    self.dimen = Geom:new{ x = 0, y = 0, w = self.width,
+        h = math.max(U(36), self.clock:getSize().h + U(8), size + U(8)) }
+end
+
+function TopRow:getSize() return self.dimen end
+
+function TopRow:paintTo(bb, x, y)
+    self.dimen.x, self.dimen.y = x, y
+    local pad, h = U(18), self.dimen.h
+    -- a thin rule under the row, between the same margins as everything else
+    local rule = math.max(1, U(1))
+    bb:paintRect(x + pad, y + h - rule, self.width - 2 * pad, rule, Blitbuffer.COLOR_LIGHT_GRAY)
+    h = h - U(4)   -- what is in the row sits a little above the rule
+    local bs = self.battery:getSize()
+    -- the battery's drawing has empty room at its sides: pulled left, it starts on the margin
+    local bx = x + pad - math.floor(self.battery.size / 12 + 0.5)
+    self.battery:paintTo(bb, bx, y + math.floor((h - bs.h) / 2))
+    local cs = self.clock:getSize()
+    self.clock:paintTo(bb, bx + bs.w + U(10), y + math.floor((h - cs.h) / 2))
+    local menu = self.touch_menu
+    if not self.dots then
+        menu._kikome_dots_rect = nil
+        return
+    end
+    local ds = self.dots:getSize()
+    local dx = x + self.width - pad - ds.w
+    self.dots:paintTo(bb, dx, y + math.floor((h - ds.h) / 2))
+    -- the zone that takes the taps (see selectDotPage) is larger than the lines
+    menu._kikome_dots_x = dx
+    menu._kikome_dots_rect = { x = dx - U(28), y = y - U(10), w = ds.w + U(28) + pad, h = h + U(20) }
+end
+
+function TopRow:free()
+    if self.clock then self.clock:free() end
+    if self.battery then self.battery:free() end
+end
+
+-- Below: the chevron that closes the menu, alone in the middle of its row.
+local CloseRow = Widget:extend{ touch_menu = nil, width = 0 }
+
+function CloseRow:init()
+    -- a wide, flat chevron of its own, with round ends
+    self.chev_w, self.chev_h = U(64), U(11)
+    self.stroke = math.max(2, U(2.5))
+    self.dimen = Geom:new{ x = 0, y = 0, w = self.width, h = U(30) }
+end
+
+function CloseRow:getSize() return self.dimen end
+
+function CloseRow:paintTo(bb, x, y)
+    self.dimen.x, self.dimen.y = x, y
+    local t, r = self.stroke, math.floor(self.stroke / 2)
+    local half = math.floor((self.chev_w - t) / 2)
+    local rise = self.chev_h - t
+    local left = x + math.floor((self.width - (2 * half + t)) / 2)
+    local top = y + math.floor((self.dimen.h - self.chev_h) / 2)
+    -- round dots one pixel apart along the two arms, from the ends up to the tip
+    for i = 0, half do
+        local dy = top + rise - math.floor(rise * i / half + 0.5)
+        bb:paintRoundedRect(left + i, dy, t, t, BLACK, r)
+        bb:paintRoundedRect(left + 2 * half - i, dy, t, t, BLACK, r)
+    end
+    -- the zone that takes the tap reaches past the row, to be easy to hit
+    self.touch_menu._kikome_close_rect = {
+        x = left - U(36), y = y - U(6), w = self.chev_w + U(72), h = self.dimen.h + U(12),
+    }
+end
+
 -- The books read last, the one being read left out: file names, most recent first.
 local function recentFiles(current, limit)
     local out, seen = {}, {}
@@ -477,7 +567,8 @@ function MenuTab.buildPanel(touch_menu, ui)
     local inner = W - 2 * pad
     local refs = { ui = ui }
     local group = VerticalGroup:new{ align = "left" }
-    group[#group + 1] = VerticalSpan:new{ width = U(11) }
+    -- under the tabs the panel needs more room than under the hidden menu's own top row
+    group[#group + 1] = VerticalSpan:new{ width = MenuTab.hidden() and U(11) or U(18) }
 
     -- The pages (swipe it to the side or tap the lines in the footer): Controls, the book being
     -- read, and the recent books. They all share the exact height of the tallest one, so the
@@ -518,6 +609,7 @@ function MenuTab.buildPanel(touch_menu, ui)
                 }
             end,
             hide_text = MenuTab.hidden() and _("Show") or _("Hide"),
+            air = U(6),   -- extra room between the rows
         })
         h_controls = ctl_group:getSize().h
         touch_menu._kikome_controls_h = h_controls
@@ -581,7 +673,8 @@ function MenuTab.buildPanel(touch_menu, ui)
     }
     refs.lower = lower_frame
     group[#group + 1] = lower_frame
-    group[#group + 1] = VerticalSpan:new{ width = U(8) }
+    -- with the menu hidden the close chevron comes right under the panel
+    group[#group + 1] = VerticalSpan:new{ width = MenuTab.hidden() and U(1) or U(8) }
 
     touch_menu._kikome_refs = refs
     return FrameContainer:new{
@@ -698,7 +791,7 @@ end
 local function openSettings(touch_menu)
     touch_menu:closeMenu()
     UIManager:nextTick(function()
-        local ok, err = pcall(function() require("kobold.ui.settings").show() end)
+        local ok, err = pcall(function() require("kobold.ui.settings").show(nil, { kor_first = true }) end)
         if not ok then
             pcall(function() require("kobold.ui.toast").error(tostring(err), { timeout = 6 }) end)
         end
@@ -785,6 +878,11 @@ local function handleTap(touch_menu, ges)
     local refs = touch_menu._kikome_refs
     if not refs then return true end
     local pos = ges.pos
+    local close = touch_menu._kikome_footer_on_top and touch_menu._kikome_close_rect
+    if close and inside(close, pos) then
+        touch_menu:closeMenu()
+        return true
+    end
     if touch_menu._kikome_dots_rect and inside(touch_menu._kikome_dots_rect, pos) then
         selectDotPage(touch_menu, pos)
         return true
@@ -1159,10 +1257,15 @@ function MenuTab.patchTouchMenu()
         end
         self.item_group:clear()
         self.layout = {}
-        table.insert(self.item_group, self.bar)
-        table.insert(self.layout, self.bar.icon_widgets)
-        -- the panel first: it works out which pages there are (the lines of the footer)
-        table.insert(self.item_group, self.item_table.kikome_panel(self))
+        -- with KOReader's menu hidden there are no tabs at all, not even this one's
+        local bare = MenuTab.hidden()
+        if not bare then
+            table.insert(self.item_group, self.bar)
+            table.insert(self.layout, self.bar.icon_widgets)
+        end
+        -- the panel is made first: it works out which pages there are (the lines of the footer)
+        local panel = self.item_table.kikome_panel(self)
+        if not bare then table.insert(self.item_group, panel) end
         local pages = self._kikome_pages or { "controls" }
         local current = 1
         for i, name in ipairs(pages) do
@@ -1174,8 +1277,22 @@ function MenuTab.patchTouchMenu()
         else
             self._kikome_dots, self._kikome_dots_rect = nil, nil
         end
-        table.insert(self.item_group, self.footer_top_margin)
-        table.insert(self.item_group, self.footer)
+        self._kikome_footer_on_top = bare
+        if bare then
+            -- no tabs and no KOReader footer: clock, battery and page lines above the panel,
+            -- the close chevron below it
+            local width = self.item_width or (Screen:getWidth() - 2 * U(16))
+            table.insert(self.item_group, VerticalSpan:new{ width = U(6) })
+            table.insert(self.item_group, TopRow:new{ touch_menu = self, dots = self._kikome_dots, width = width })
+            table.insert(self.item_group, VerticalSpan:new{ width = U(7) })
+            table.insert(self.item_group, panel)
+            table.insert(self.item_group, VerticalSpan:new{ width = U(7) })
+            table.insert(self.item_group, CloseRow:new{ touch_menu = self, width = width })
+            table.insert(self.item_group, VerticalSpan:new{ width = U(8) })
+        else
+            table.insert(self.item_group, self.footer_top_margin)
+            table.insert(self.item_group, self.footer)
+        end
         self.page, self.page_num = 1, 1
         self.page_info_text:setText("")
         self.page_info_left_chev:showHide(false)
@@ -1185,7 +1302,9 @@ function MenuTab.patchTouchMenu()
         end
         self.dimen.w = self.width
         self.dimen.h = self.item_group:getSize().h + self.bordersize * 2 + self.padding
-        self:moveFocusTo(self.cur_tab, 1, FocusManager.NOT_FOCUS)
+        if not bare then
+            self:moveFocusTo(self.cur_tab, 1, FocusManager.NOT_FOCUS)
+        end
         pcall(swapTabIcon, self)
         -- "all": the tab before may have been taller, and what it left below this one
         -- is repainted too.
@@ -1299,7 +1418,7 @@ function MenuTab.patchTouchMenu()
     local orig_paintTo = TouchMenu.paintTo
     function TouchMenu:paintTo(bb, x, y)
         orig_paintTo(self, bb, x, y)
-        if not inPanelMode(self) or not self.footer then return end
+        if not inPanelMode(self) or not self.footer or self._kikome_footer_on_top then return end
         local fd = self.footer.dimen
         local fsz = self.footer:getSize()
         local fx = (fd and fd.x) or (x + (self.bordersize or 0) + (self.padding or 0))

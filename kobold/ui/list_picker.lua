@@ -20,6 +20,7 @@
 --       on_tap       = function(row, picker) end,       -- picker:reload() redraws the rows
 --       on_finish    = function(picker) end,            -- the screen is already closed
 --       empty_text   = "Nothing here.",
+--       keep_open    = true,  -- the pill leaves the screen up (on_finish opens a sheet over it)
 --   }
 -- Optional, for long lists with pictures (the cover image picker):
 --       row_sub   = function(row, picker) return "text" end   -- a row's small line,
@@ -379,6 +380,10 @@ end
 
 function Picker:finish()
     if not self:canFinish() then return end
+    if self.keep_open then
+        if self.on_finish then self.on_finish(self) end
+        return
+    end
     self:markClosed()
     UIManager:close(self, "ui")
     if self.on_finish then self.on_finish(self) end

@@ -101,7 +101,7 @@ local function lastBookCover(W, nav_top, bar_h)
     -- covers this small.
     -- Rounded corners follow the setting (Rounded.cover returns the plain
     -- cover when it is off).
-    local cover = Rounded.cover(file, cover_w, cover_h, { outline = true })
+    local cover = Rounded.cover(file, cover_w, cover_h, { outline = true, no_select = true })
     -- The white backing is measured on the cover as it was really drawn (a
     -- real cover keeps its own proportions) and is rounded concentrically
     -- with it: the cover's own radius plus the padding, so the white band
