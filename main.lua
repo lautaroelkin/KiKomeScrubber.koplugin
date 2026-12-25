@@ -153,8 +153,132 @@ local function migrateOldSettings()
     end
 end
 
+-- KiKome's actions for KOReader's gestures and profiles (Settings > Taps and
+-- gestures), registered one after the other so they form one group in the list:
+-- Home, Library, Book Details (of the open book), Settings and Statistics. A line
+-- separates the group from the actions around it: the last action carries
+-- `separator`, and the one before the group gets it too (read from the
+-- dispatcher's own tables, as ui/actions.lua does; without them there is no line,
+-- and the actions still work).
+local function upvalueOf(fn, wanted)
+    local i = 1
+    while true do
+        local name, value = debug.getupvalue(fn, i)
+        if not name then return nil end
+        if name == wanted and type(value) == "table" then return value end
+        i = i + 1
+    end
+end
+
+-- The KiKome screen (Home, Library) in the window stack, from the top, or nil.
+local function topKoboldScreen()
+    local stack = UIManager._window_stack or {}
+    for i = #stack, 1, -1 do
+        local w = stack[i] and stack[i].widget
+        if w and w.kobold_tab then return w end
+    end
+end
+
+function Kobold:onDispatcherRegisterActions()
+    local ok, Dispatcher = pcall(require, "dispatcher")
+    if not ok or not Dispatcher or not Dispatcher.registerAction then return end
+    local actions = {
+        { "kikome_home", "KikomeHome", _("KiKome: Home") },
+        { "kikome_library", "KikomeLibrary", _("KiKome: Library") },
+        { "kikome_book_details", "KikomeBookDetails", _("KiKome: Book Details"), reader_only = true },
+        { "kikome_settings", "KikomeSettings", _("KiKome: Settings") },
+        { "kikome_statistics", "KikomeStatistics", _("KiKome: Statistics") },
+    }
+    pcall(function()
+        for n, a in ipairs(actions) do
+            Dispatcher:registerAction(a[1], {
+                category = "none", event = a[2], title = a[3],
+                general = not a.reader_only, filemanager = not a.reader_only, reader = true,
+                separator = n == #actions or nil,
+            })
+        end
+    end)
+    pcall(function()
+        local list = upvalueOf(Dispatcher.registerAction, "settingsList")
+        local order = upvalueOf(Dispatcher.registerAction, "dispatcher_menu_order")
+        if not (list and order) then return end
+        for i, id in ipairs(order) do
+            if id == actions[1][1] then
+                local before = order[i - 1]
+                if before and list[before] then list[before].separator = true end
+                break
+            end
+        end
+    end)
+end
+
+-- Home and Library: inside a book they work as the Action center does (showTab
+-- parks or closes the book); with a KiKome screen open they switch to the tab.
+function Kobold:_openTab(tab)
+    -- A book is open and on show: the KiKome screen that opened it may still sit
+    -- under it (parked), out of sight, so it is not "the screen that is open".
+    -- showTab parks the book or closes it, whichever the screen under allows.
+    local ReaderUI = package.loaded["apps/reader/readerui"]
+    local rui = ReaderUI and ReaderUI.instance
+    if rui and rui.document then
+        local ok_park, Park = pcall(require, "kobold.ui.park")
+        if not (ok_park and Park.isParked()) then
+            return self:showTab(tab)
+        end
+    end
+    local screen = topKoboldScreen()
+    if screen then
+        if screen.kobold_tab ~= tab then
+            pcall(function() require("kobold.ui.router").show(tab, screen) end)
+        end
+        return true
+    end
+    return self:showTab(tab)
+end
+
+function Kobold:onKikomeHome()
+    self:_openTab("home")
+    return true
+end
+
+function Kobold:onKikomeLibrary()
+    self:_openTab("books")
+    return true
+end
+
+-- The details sheet of the book that is open (nothing to show without one).
+function Kobold:onKikomeBookDetails()
+    local doc = self.ui and self.ui.document
+    local file = doc and doc.file
+    if not file then return true end
+    local ok, err = pcall(function()
+        local screen = topKoboldScreen()
+        require("kobold.ui.book_details").show(file, screen, function()
+            if screen and screen.onKoboldReturn then screen:onKoboldReturn() end
+        end)
+    end)
+    if not ok then
+        pcall(function() require("kobold.ui.toast").error(tostring(err), { timeout = 6 }) end)
+    end
+    return true
+end
+
+function Kobold:onKikomeSettings()
+    local ok, err = pcall(function() require("kobold.ui.settings").show() end)
+    if not ok then
+        pcall(function() require("kobold.ui.toast").error(tostring(err), { timeout = 6 }) end)
+    end
+    return true
+end
+
+function Kobold:onKikomeStatistics()
+    pcall(function() require("kobold.ui.general_stats").show() end)
+    return true
+end
+
 function Kobold:init()
     migrateOldSettings()
+    self:onDispatcherRegisterActions()
     patchStartWithMenu()
     patchExitMenus()
     self:_extendMenuOrder()
