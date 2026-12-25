@@ -1,7 +1,7 @@
 -- kobold/data/tabs.lua — KiKome
 -- The tabs along the top of the Library (My Books): their order and which are
 -- on. Stored in G_reader_settings, so the Library (mybooks.lua) and
--- Settings > Library options > Tabs read the same list.
+-- Settings > Library > Tabs read the same list.
 --
 --   Tabs.list()           every tab, in order (on and off): { id, label, enabled }
 --   Tabs.enabledList()    the tabs on, in order

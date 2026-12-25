@@ -2,6 +2,8 @@
 -- Kobold's own settings (Kobold Settings in the More tab), kept together in
 -- one table in KOReader's settings file. Builds no widgets.
 
+local Device = require("device")
+
 local KoboldPrefs = {}
 
 local KEY = "kobold_settings"
@@ -49,6 +51,9 @@ local DEFAULTS = {
     clock_year         = false,          -- add the year to the date
     clock_pattern      = "%K, %a %e %b", -- the custom layout
     open_tap           = "koreader",     -- "koreader", "single" or "double"
+    -- Settings > General > Tap to select, tap again to open: the first tap on a book only
+    -- selects it (its cover gets a thick black outline, see widgets.lua), a second tap opens it.
+    select_to_open     = false,
     hot_park           = true,           -- leaving a book keeps it open under KiKome (see park.lua)
     -- Stable pages: "stable_pages_mode" is "off", "koreader" or "metadata" (see data/stable_pages.lua).
     -- It has no default here on purpose: with none chosen yet, Settings shows KOReader's own switch
@@ -210,6 +215,35 @@ function KoboldPrefs.homeTopSignature()
         parts[#parts + 1] = e.id .. (e.enabled and "+" or "-")
     end
     return table.concat(parts, "|")
+end
+
+-- Layout (Settings > Appearance > Layout): how many rows and columns a page of Home and of the
+-- Library shows, for the list and for the grid. Each one is a number, or nothing (Automatic).
+--   home_list_rows,    home_list_cols    (columns: 1 or 2)
+--   home_grid_rows,    home_grid_cols
+--   library_list_rows                    (the Library's list is always one column)
+--   library_grid_rows, library_grid_cols
+-- The numbers are for the screen held upright. On a horizontal screen everything is Automatic:
+-- what was chosen stays saved, and is used again upright.
+KoboldPrefs.LAYOUT_KEYS = {
+    "home_list_rows", "home_list_cols", "home_grid_rows", "home_grid_cols",
+    "library_list_rows", "library_grid_rows", "library_grid_cols",
+}
+
+-- A layout setting as a whole number kept inside lo..hi, or nil for Automatic (always, on a
+-- horizontal screen).
+function KoboldPrefs.layoutNumber(name, lo, hi)
+    if Device.screen:getWidth() > Device.screen:getHeight() then return nil end
+    local n = tonumber(all()[name])
+    if not n then return nil end
+    return math.max(lo, math.min(hi, math.floor(n)))
+end
+
+-- Changes whenever one of the layout settings does, so Home can tell it must lay itself out again.
+function KoboldPrefs.layoutSignature()
+    local t, parts = all(), {}
+    for _i, key in ipairs(KoboldPrefs.LAYOUT_KEYS) do parts[#parts + 1] = tostring(t[key] or "") end
+    return table.concat(parts, ",")
 end
 
 -- Books per page on cover lists, kept inside the allowed range.

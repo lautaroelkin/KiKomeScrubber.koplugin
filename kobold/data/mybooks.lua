@@ -389,7 +389,7 @@ function KoboldMyBooksData.getGroups(books, kind)
             local by_file = {}
             for _i, b in ipairs(books) do by_file[b.file] = b end
             for name, items in pairs(RC.coll) do
-                -- Favorites / To be read can be hidden (Settings > Library options > Collections).
+                -- Favorites / To be read can be hidden (Settings > Library > Tabs > Collections).
                 local g = not Chips.libraryCollectionHidden(RC, name) and group(name, collectionTitle(RC, name)) or nil
                 for file, item in pairs(g and items or {}) do
                     local path = type(item) == "table" and item.file or file
@@ -409,7 +409,7 @@ function KoboldMyBooksData.getGroups(books, kind)
             end
             -- "Uncollected": the books that are in no collection. A book
             -- leaves this list as soon as it is added to one, and the list
-            -- itself goes when it is empty (Settings > Library options > Tabs
+            -- itself goes when it is empty (Settings > Library > Tabs
             -- > Collections turns it off).
             if Chips.libraryCollectionShown(Chips.NO_COLLECTION) then
                 local files = {}

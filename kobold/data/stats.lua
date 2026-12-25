@@ -339,7 +339,7 @@ function KoboldStats.bookStats(md5)
         for offset = 6, 0, -1 do
             local ts = os.time{ year = now.year, month = now.month, day = now.day - offset, hour = 12 }
             out.week[#out.week + 1] = {
-                label = os.date("%a", ts):sub(1, 1):upper(),
+                label = require("kobold.data.clock").expand("%a", ts):sub(1, 1):upper(),
                 seconds = per_day[os.date("%Y-%m-%d", ts)] or 0,
                 pages = pages_day[os.date("%Y-%m-%d", ts)] or 0,
                 ts = ts,
@@ -821,7 +821,7 @@ function KoboldStats.general(range, wait, offset)
         for m = 1, 12 do
             local ts = os.time{ year = target_year, month = m, day = 15, hour = 12 }
             local key = os.date("%Y-%m", ts)
-            local short_m = os.date("%b", ts):gsub("%.$", ""):upper()
+            local short_m = require("kobold.data.clock").expand("%b", ts):gsub("%.$", ""):upper()
             buckets[m] = {
                 key = key, label = short_m, ts = ts, ts_end = ts,
                 current = (is_current_year and m == now.month),
@@ -857,7 +857,7 @@ function KoboldStats.general(range, wait, offset)
             local last_back = r.n - g * group              -- the newest one
             local ts, ts_end = noon(first_back), noon(last_back)
             buckets[g] = {
-                key = os.date("%Y-%m-%d", ts), label = initial(os.date("%a", ts_end)),
+                key = os.date("%Y-%m-%d", ts), label = initial(require("kobold.data.clock").expand("%a", ts_end)),
                 ts = ts, ts_end = ts_end, current = (g == count), seconds = 0,
                 day = tonumber(os.date("%d", ts)) or 1, day_end = tonumber(os.date("%d", ts_end)) or 1,
             }
@@ -868,7 +868,7 @@ function KoboldStats.general(range, wait, offset)
             local ts = os.time{ year = now.year, month = now.month - i, day = 15, hour = 12 }
             local key = os.date("%Y-%m", ts)
             buckets[#buckets + 1] = {
-                key = key, label = initial(os.date("%b", ts)), ts = ts, ts_end = ts, current = (i == 0),
+                key = key, label = initial(require("kobold.data.clock").expand("%b", ts)), ts = ts, ts_end = ts, current = (i == 0),
                 day = tonumber(os.date("%d", ts)) or 1, day_end = tonumber(os.date("%d", ts)) or 1, seconds = 0,
             }
             index[key] = #buckets
